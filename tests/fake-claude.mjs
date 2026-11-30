@@ -10,6 +10,13 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
 const argv = process.argv.slice(2);
+// Free status commands (no model): `--version`, `auth status` (FAKE_LOGGED_IN=0 -> signed out, exit 1).
+if (argv[0] === '--version') { console.log('2.1.999 (Claude Code)'); process.exit(0); }
+if (argv[0] === 'auth' && argv[1] === 'status') {
+  const on = process.env.FAKE_LOGGED_IN !== '0';
+  console.log(JSON.stringify({ loggedIn: on, authMethod: on ? 'claude.ai' : 'none' }, null, 2));
+  process.exit(on ? 0 : 1);
+}
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const later = (ms, fn) => setTimeout(fn, ms);
 const sid = 'fake-session-1';

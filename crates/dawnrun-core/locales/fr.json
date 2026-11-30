@@ -114,5 +114,10 @@
   "err.dictation_missing": "Le modèle de dictée n'est pas encore téléchargé.",
   "export.folder_fallback": "dossier",
   "export.folder_name": "{name} · version {stamp}",
-  "cli.no_such_job": "Tâche inconnue : {id}"
+  "cli.no_such_job": "Tâche inconnue : {id}",
+  "queue.agent_path_invalid": "❌ {agent} : le chemin défini dans les réglages n’est pas un fichier ({path}) — les tâches {agent} sont en attente.",
+  "status.custom_invalid": "Le chemin défini dans les réglages n’est pas un fichier.",
+  "status.not_found": "Introuvable. Installez-le ou indiquez son chemin dans les réglages.",
+  "status.version_failed": "Trouvé, mais il n’a pas indiqué sa version.",
+  "status.not_signed_in": "Non connecté. Connectez-vous une fois dans le terminal, l’extension de l’éditeur ou l’application."
 }

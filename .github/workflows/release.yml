@@ -1,6 +1,6 @@
 name: Release
-# Builds installers for every platform and uploads them to a DRAFT release; publish the draft by
-# hand after a smoke test.
+# Runs the full CI on Windows, macOS and Linux, then builds installers for every platform and
+# uploads them to a DRAFT release; publish the draft by hand after a smoke test.
 on:
   push:
     tags: ['v*']
@@ -13,8 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    # The full CI (Windows, macOS, Linux) must pass before anything is built or drafted.
+    uses: ./.github/workflows/ci.yml
+
   draft:
     # Creates the draft once, so the parallel platform jobs only upload into it.
+    needs: check
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.draft.outputs.release_id }}

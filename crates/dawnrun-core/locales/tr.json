@@ -114,5 +114,10 @@
   "err.dictation_missing": "Dikte modeli henüz indirilmedi.",
   "export.folder_fallback": "klasör",
   "export.folder_name": "{name} · sürüm {stamp}",
-  "cli.no_such_job": "İş bulunamadı: {id}"
+  "cli.no_such_job": "İş bulunamadı: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: Ayarlar'da verilen yol bir dosya değil ({path}) — {agent} işleri bekliyor.",
+  "status.custom_invalid": "Ayarlar'da verilen yol bir dosya değil.",
+  "status.not_found": "Bulunamadı. Kurun ya da yolunu Ayarlar'dan verin.",
+  "status.version_failed": "Bulundu, ama sürüm bilgisi vermedi.",
+  "status.not_signed_in": "Oturum açılmamış. Terminalde, editör eklentisinde ya da uygulamada bir kez oturum açın."
 }

@@ -114,5 +114,10 @@
   "err.dictation_missing": "O modelo de ditado ainda não foi baixado.",
   "export.folder_fallback": "pasta",
   "export.folder_name": "{name} · versão {stamp}",
-  "cli.no_such_job": "Tarefa inexistente: {id}"
+  "cli.no_such_job": "Tarefa inexistente: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: o caminho definido em Configurações não é um arquivo ({path}) — as tarefas de {agent} estão aguardando.",
+  "status.custom_invalid": "O caminho definido em Configurações não é um arquivo.",
+  "status.not_found": "Não encontrado. Instale-o ou defina o caminho em Configurações.",
+  "status.version_failed": "Encontrado, mas não informou a versão.",
+  "status.not_signed_in": "Sem login. Entre uma vez no terminal, na extensão do editor ou no aplicativo."
 }

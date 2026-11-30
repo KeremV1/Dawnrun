@@ -114,5 +114,10 @@
   "err.dictation_missing": "Модель диктовки ещё не скачана.",
   "export.folder_fallback": "папка",
   "export.folder_name": "{name} · версия {stamp}",
-  "cli.no_such_job": "Нет такой задачи: {id}"
+  "cli.no_such_job": "Нет такой задачи: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: путь из настроек не указывает на файл ({path}) — задачи {agent} ожидают.",
+  "status.custom_invalid": "Путь из настроек не указывает на файл.",
+  "status.not_found": "Не найден. Установите его или укажите путь в настройках.",
+  "status.version_failed": "Найден, но не сообщил версию.",
+  "status.not_signed_in": "Вход не выполнен. Войдите один раз в терминале, в расширении редактора или в приложении."
 }

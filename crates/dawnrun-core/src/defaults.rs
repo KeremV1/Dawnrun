@@ -62,11 +62,13 @@ pub struct AgentSettings {
     pub when_low: String,
     pub handover_when_left: f64,
     pub fallback_order: Vec<String>,
+    /// Full path of the agent program; empty = find it automatically.
+    pub path: String,
 }
 
 impl Default for AgentSettings {
     fn default() -> Self {
-        AgentSettings { enabled: true, min_left_5h: 10.0, stop_left_weekly: 5.0, when_low: "wait".into(), handover_when_left: 50.0, fallback_order: Vec::new() }
+        AgentSettings { enabled: true, min_left_5h: 10.0, stop_left_weekly: 5.0, when_low: "wait".into(), handover_when_left: 50.0, fallback_order: Vec::new(), path: String::new() }
     }
 }
 
@@ -140,7 +142,7 @@ pub struct TeamSettings {
 
 impl Default for TeamSettings {
     fn default() -> Self {
-        TeamSettings { role_block_used: 99.0, role_fallback: "leadDoesIt".into(), fallback_lead_used: 90.0, max_parallel: 0 }
+        TeamSettings { role_block_used: 90.0, role_fallback: "leadDoesIt".into(), fallback_lead_used: 90.0, max_parallel: 0 }
     }
 }
 
@@ -264,7 +266,7 @@ impl Settings {
                 a.when_low = "wait".into();
             }
         }
-        self.team.role_block_used = clamp_f(self.team.role_block_used, 50.0, 100.0, 99.0);
+        self.team.role_block_used = clamp_f(self.team.role_block_used, 50.0, 100.0, 90.0);
         self.team.fallback_lead_used = clamp_f(self.team.fallback_lead_used, 50.0, 100.0, 90.0);
         if !["leadDoesIt", "otherRole"].contains(&self.team.role_fallback.as_str()) {
             self.team.role_fallback = d.team.role_fallback;
@@ -338,6 +340,19 @@ mod tests {
         assert_eq!(resolve(&qp, true, None, None).1.as_deref(), Some("high"));
         assert!(std::fs::read_to_string(&qp.settings).unwrap().contains("\"other\""));
         assert!(set_default_effort(&qp, "huge").is_err());
+    }
+
+    #[test]
+    fn agent_path_defaults_to_automatic_and_roundtrips() {
+        let t = tempfile::tempdir().unwrap();
+        let qp = QueuePaths::new(t.path().join("q"));
+        qp.init().unwrap();
+        assert_eq!(Settings::load(&qp).agents.codex.path, "");
+        std::fs::write(&qp.settings, r#"{"agents": {"claude": {"path": "/x/claude"}}}"#).unwrap();
+        let s = Settings::load(&qp);
+        assert_eq!(s.agents.claude.path, "/x/claude");
+        assert_eq!(s.agents.claude.min_left_5h, 10.0);
+        assert!(serde_json::to_string(&s.agents.codex).unwrap().contains(r#""path":"""#));
     }
 
     #[test]

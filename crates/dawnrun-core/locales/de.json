@@ -114,5 +114,10 @@
   "err.dictation_missing": "Das Diktiermodell ist noch nicht heruntergeladen.",
   "export.folder_fallback": "Ordner",
   "export.folder_name": "{name} · Version {stamp}",
-  "cli.no_such_job": "Kein solcher Job: {id}"
+  "cli.no_such_job": "Kein solcher Job: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: Der in den Einstellungen gesetzte Pfad ist keine Datei ({path}) — {agent}-Jobs warten.",
+  "status.custom_invalid": "Der in den Einstellungen gesetzte Pfad ist keine Datei.",
+  "status.not_found": "Nicht gefunden. Installieren Sie ihn oder geben Sie den Pfad in den Einstellungen an.",
+  "status.version_failed": "Gefunden, meldete aber keine Version.",
+  "status.not_signed_in": "Nicht angemeldet. Melden Sie sich einmal im Terminal, in der Editor-Erweiterung oder in der App an."
 }

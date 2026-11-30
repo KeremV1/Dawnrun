@@ -5,6 +5,8 @@ on:
     paths-ignore: ['**.md', 'docs/**', 'design/**', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'design/**', 'LICENSE']
+  # The release workflow runs the same checks first, so a tag never builds installers from red code.
+  workflow_call:
 # A newer push to the same branch supersedes the running check.
 concurrency:
   group: ci-${{ github.ref }}

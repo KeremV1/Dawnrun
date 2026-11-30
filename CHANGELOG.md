@@ -6,6 +6,12 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Finds the agents in more places: the Claude Code extension and the Claude desktop app, and the extensions of VS Code, VS Code Insiders, Cursor, Windsurf and VSCodium. The newest version wins.
+- Agent status: where each agent was found, its version and whether you are signed in, from free checks only (no prompt, no quota).
+- A path to an agent can be set by hand in Settings; a path that is not a file is reported instead of silently using another copy.
+
 ## [0.4.0]
 
 ### Added

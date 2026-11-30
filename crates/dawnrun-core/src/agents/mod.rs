@@ -11,6 +11,11 @@
 
 pub mod claude;
 pub mod codex;
+pub mod locate;
+pub mod status;
+
+pub use locate::{custom_path_invalid, find_for, locate, locate_auto, Located, Source};
+pub use status::{agent_status, AgentStatus};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -193,53 +198,9 @@ fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-fn on_path(names: &[&str]) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths).find_map(|dir| names.iter().map(|n| dir.join(n)).find(|p| p.is_file()))
-}
-
-/// codex(.exe): PATH, then the Codex desktop app (Windows Store package), then the VS Code extension.
+/// Automatic discovery of codex (Settings are not consulted; see [`locate`] and [`find_for`]).
 pub fn find_codex() -> Option<PathBuf> {
-    if let Some(p) = on_path(if cfg!(windows) { &["codex.exe"] } else { &["codex"] }) {
-        return Some(p);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .output()
-        {
-            let loc = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            let p = Path::new(&loc).join("app").join("resources").join("codex.exe");
-            if !loc.is_empty() && p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    // macOS: the Codex desktop app carries the CLI in its bundle
-    #[cfg(target_os = "macos")]
-    {
-        let bundles = [PathBuf::from("/Applications/Codex.app"), home().unwrap_or_default().join("Applications").join("Codex.app")];
-        for b in bundles {
-            for p in [b.join("Contents").join("Resources").join("codex"), b.join("Contents").join("MacOS").join("codex")] {
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(home()?.join(".vscode").join("extensions"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("openai.chatgpt-")))
-        .collect();
-    dirs.sort();
-    let bin = vscode_bin_dir(std::env::consts::OS, std::env::consts::ARCH);
-    let exe = if cfg!(windows) { "codex.exe" } else { "codex" };
-    dirs.into_iter().rev().map(|d| d.join("bin").join(&bin).join(exe)).find(|p| p.is_file())
+    locate_auto(crate::queue::Agent::Codex).map(|l| l.path)
 }
 
 /// The VS Code extension's binary folder for this system: `windows-x86_64`, `macos-aarch64`, `linux-x86_64`, …
@@ -278,16 +239,10 @@ pub fn fix_path() {
     }
 }
 
-/// claude(.exe): PATH, then the native installer location (~/.local/bin).
+/// Automatic discovery of claude (Settings are not consulted; see [`locate`] and [`find_for`]).
 pub fn find_claude() -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
-    if let Some(p) = on_path(names) {
-        return Some(p);
-    }
-    let h = home()?;
-    [h.join(".local").join("bin").join(names[0]), h.join(".claude").join("local").join(names[0])].into_iter().find(|p| p.is_file())
+    locate_auto(crate::queue::Agent::Claude).map(|l| l.path)
 }
-
 
 /// Hide the child's console window on Windows.
 pub(crate) fn no_window(cmd: &mut std::process::Command) {

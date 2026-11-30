@@ -169,7 +169,7 @@ impl QuotaSource for LiveQuota {
                         return l.clone();
                     }
                 }
-                let l = agents::find_codex().and_then(|p| read_codex_limits(&self.qp, &Launcher::exe(p)));
+                let l = agents::find_for("codex", &self.qp).and_then(|p| read_codex_limits(&self.qp, &Launcher::exe(p)));
                 if let Some(l) = &l {
                     let _ = agents::write_json_atomic(&self.qp.data.join("quota-codex.json"), l);
                 }
@@ -185,7 +185,7 @@ impl QuotaSource for LiveQuota {
                     return Self::read_file(file);
                 }
                 self.claude_probe = Some(Instant::now());
-                let l = agents::find_claude().and_then(|p| agents::claude::read_limits(&Launcher::exe(p)));
+                let l = agents::find_for("claude", &self.qp).and_then(|p| agents::claude::read_limits(&Launcher::exe(p)));
                 match &l {
                     Some(l) => {
                         let _ = agents::write_json_atomic(file, l);
@@ -205,9 +205,9 @@ pub struct EngineOptions {
     /// Non-empty = only these job ids.
     pub ids: Vec<String>,
     pub max_fails: u32,
-    /// None = `agents::find_codex()`.
+    /// None = found through `agents::locate` (Settings path first).
     pub codex: Option<Launcher>,
-    /// None = `agents::find_claude()`.
+    /// None = found through `agents::locate` (Settings path first).
     pub claude: Option<Launcher>,
     pub quota: Box<dyn QuotaSource + Send>,
     /// Loop sleep.
@@ -441,11 +441,12 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
 
     requeue_orphan_requests(qp);
     let member_launchers = (opts.codex.clone(), opts.claude.clone());
+    let launcher_qp = qp.clone();
     let launcher_for: team::LauncherFor = Box::new(move |a: &str| {
         if a.eq_ignore_ascii_case("claude") {
-            member_launchers.1.clone().or_else(|| agents::find_claude().map(Launcher::exe))
+            member_launchers.1.clone().or_else(|| agents::find_for("claude", &launcher_qp).map(Launcher::exe))
         } else {
-            member_launchers.0.clone().or_else(|| agents::find_codex().map(Launcher::exe))
+            member_launchers.0.clone().or_else(|| agents::find_for("codex", &launcher_qp).map(Launcher::exe))
         }
     });
     let mut e = Engine {
@@ -595,11 +596,7 @@ impl Engine<'_> {
         let i = a.idx();
         if !self.resolved[i] {
             self.resolved[i] = true;
-            let found = match a {
-                Agent::Codex => agents::find_codex(),
-                Agent::Claude => agents::find_claude(),
-            };
-            self.launchers[i] = found.map(Launcher::exe);
+            self.launchers[i] = agents::locate(a, &self.settings).map(|l| Launcher::exe(l.path));
         }
         self.launchers[i].clone()
     }
@@ -625,7 +622,16 @@ impl Engine<'_> {
 
     fn main_loop(&mut self) {
         loop {
+            let before = [self.settings.agents.codex.path.clone(), self.settings.agents.claude.path.clone()];
             self.settings = Settings::load(self.qp);
+            // A changed program path in Settings is picked up without restarting the queue.
+            for (i, old) in before.iter().enumerate() {
+                let new = if i == 0 { &self.settings.agents.codex.path } else { &self.settings.agents.claude.path };
+                if old != new {
+                    self.resolved[i] = false;
+                    self.unavailable[i] = false;
+                }
+            }
             crate::i18n::set_from_setting(&self.settings.appearance.language);
             self.members.pump();
             self.pump_team_events();
@@ -712,7 +718,13 @@ impl Engine<'_> {
         }
         let Some(launcher) = self.launcher(a) else {
             self.unavailable[i] = true;
-            self.log(Some(a), tf("queue.agent_missing", &[("agent", a.name())]));
+            let custom = agents::locate::custom_path(a, &self.settings).to_string();
+            let msg = if agents::custom_path_invalid(a, &self.settings) {
+                tf("queue.agent_path_invalid", &[("agent", a.name()), ("path", custom.as_str())])
+            } else {
+                tf("queue.agent_missing", &[("agent", a.name())])
+            };
+            self.log(Some(a), msg);
             return (Gate::Skip, None);
         };
         let same = self.active.iter().filter(|x| x.agent == a).count();

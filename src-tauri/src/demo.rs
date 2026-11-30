@@ -200,3 +200,21 @@ pub fn snapshot_changes() -> Vec<dawnrun_core::snapshot::Change> {
         .map(|(s, p)| dawnrun_core::snapshot::Change { status: s.into(), path: p.into() })
         .collect()
 }
+
+/// Sample agent status: Codex through the VS Code extension, Claude on PATH, both signed in.
+pub fn agent_statuses() -> crate::AgentStatuses {
+    use dawnrun_core::agents::AgentStatus;
+    let ok = |path: &str, source: &str, editor: Option<&str>, version: &str| AgentStatus {
+        installed: true,
+        path: Some(path.into()),
+        source: source.into(),
+        editor: editor.map(Into::into),
+        version: Some(version.into()),
+        signed_in: Some(true),
+        ..Default::default()
+    };
+    crate::AgentStatuses {
+        codex: ok("~/.vscode/extensions/openai.chatgpt/bin/codex", "editor", Some("VS Code"), "0.130.0"),
+        claude: ok("~/.local/bin/claude", "path", None, "2.1.332"),
+    }
+}

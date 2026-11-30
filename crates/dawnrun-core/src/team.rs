@@ -253,10 +253,10 @@ impl Context {
             job_title: it.title.clone(),
             lead,
             team: it.team.clone().unwrap_or_default(),
-            launcher: Box::new(|a: &str| {
-                let p = if a.eq_ignore_ascii_case("claude") { agents::find_claude() } else { agents::find_codex() };
-                p.map(Launcher::exe)
-            }),
+            launcher: {
+                let qp = qp.clone();
+                Box::new(move |a: &str| agents::find_for(a, &qp).map(Launcher::exe))
+            },
             lead_agent,
             engine: crate::queue::engine_running(&qp),
             qp,
@@ -520,7 +520,7 @@ fn quota_block(qp: &QueuePaths, role: &Role) -> Option<String> {
             .map(|d| format!(" until {}", d.with_timezone(&chrono::Local).format("%H:%M")))
             .unwrap_or_default()
     };
-    // team.roleBlockUsed (default 99).
+    // team.roleBlockUsed (default 90).
     let block = crate::defaults::Settings::load(qp).team.role_block_used;
     if l.primary_used >= block && open(l.primary_resets_at) {
         return Some(until(l.primary_resets_at));

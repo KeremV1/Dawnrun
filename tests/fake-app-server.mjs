@@ -6,6 +6,16 @@
 // FAKE_RECORD=<file> appends every message received from the client as one JSON line.
 import fs from 'node:fs';
 
+// Free status commands (no model): `--version`, `login status` (FAKE_LOGGED_IN=0 -> signed out, exit 1).
+{
+  const a = process.argv.slice(2);
+  if (a[0] === '--version') { console.log('codex-cli 0.130.0'); process.exit(0); }
+  if (a[0] === 'login' && a[1] === 'status') {
+    const on = process.env.FAKE_LOGGED_IN !== '0';
+    console.log(on ? 'Logged in using ChatGPT' : 'Not logged in');
+    process.exit(on ? 0 : 1);
+  }
+}
 const record = process.env.FAKE_RECORD;
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const notify = (method, params) => out({ method, params });

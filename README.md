@@ -59,8 +59,14 @@ Node.js is **not** needed to run Dawnrun.
 
 You need at least one of these installed and signed in:
 
-- **Codex**: the Codex desktop app, or the Codex extension for VS Code. Dawnrun talks to it through `codex app-server`.
-- **Claude Code**: the `claude` command-line tool. Dawnrun runs it with `claude -p`.
+- **Codex**: the Codex CLI, the Codex desktop app, or the Codex extension for VS Code. Dawnrun talks to it through `codex app-server`.
+- **Claude Code**: the `claude` command-line tool, the Claude Code extension for VS Code, or the Claude desktop app. Dawnrun runs it with `claude -p`.
+
+### Finding the agents
+
+Dawnrun looks for the agents automatically: terminal installs (on your `PATH`, or the native installer), the Codex app, the Claude desktop app, and the Codex and Claude Code extensions in VS Code, VS Code Insiders, Cursor, Windsurf and VSCodium. When several copies exist it uses the newest. If yours is somewhere else, set the path by hand in Settings → Agents.
+
+It uses the login you already have. Signing in once, in the terminal, in the editor extension or in the app, is enough, because they share the same login. Settings shows what was found, its version and whether you are signed in, using free checks that never send a prompt.
 
 You also need **Git** if you want [version snapshots](#version-snapshots).
 

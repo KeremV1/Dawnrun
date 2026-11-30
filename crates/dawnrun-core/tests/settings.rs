@@ -30,7 +30,7 @@ fn missing_file_gives_todays_defaults() {
     }
     assert!(s.agent("codex").unwrap().enabled && s.agent("claude").unwrap().enabled);
     assert!(s.agent("nobody").is_none());
-    assert_eq!((s.team.role_block_used, s.team.fallback_lead_used, s.team.max_parallel), (99.0, 90.0, 0));
+    assert_eq!((s.team.role_block_used, s.team.fallback_lead_used, s.team.max_parallel), (90.0, 90.0, 0));
     assert_eq!(s.team.role_fallback, "leadDoesIt");
     assert_eq!(s.planner.switch_below_left, 25.0);
 }
@@ -120,7 +120,7 @@ fn json_shape_is_camel_case() {
     assert_eq!(v["general"]["keepAwake"], true);
     assert_eq!(v["agents"]["claude"]["enabled"], true);
     assert_eq!(v["agents"]["codex"]["fallbackOrder"], json!([]));
-    assert_eq!(v["team"]["roleBlockUsed"], 99.0);
+    assert_eq!(v["team"]["roleBlockUsed"], 90.0);
     assert_eq!(v["planner"]["switchBelowLeft"], 25.0);
 }
 

@@ -114,5 +114,10 @@
   "err.dictation_missing": "El modelo de dictado aún no está descargado.",
   "export.folder_fallback": "carpeta",
   "export.folder_name": "{name} · versión {stamp}",
-  "cli.no_such_job": "No existe la tarea: {id}"
+  "cli.no_such_job": "No existe la tarea: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: la ruta indicada en Ajustes no es un archivo ({path}) — las tareas de {agent} están en espera.",
+  "status.custom_invalid": "La ruta indicada en Ajustes no es un archivo.",
+  "status.not_found": "No encontrado. Instálalo o indica su ruta en Ajustes.",
+  "status.version_failed": "Encontrado, pero no informó su versión.",
+  "status.not_signed_in": "Sin sesión iniciada. Inicia sesión una vez en la terminal, en la extensión del editor o en la aplicación."
 }

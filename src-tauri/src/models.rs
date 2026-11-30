@@ -12,7 +12,6 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use dawnrun_core::agents::{find_claude, find_codex};
 use serde_json::{json, Value};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -147,8 +146,9 @@ fn fetch_claude(exe: &Path) -> Option<Vec<ModelInfo>> {
     out
 }
 
-pub fn claude_models(cache: &Path, force: bool) -> (Vec<ModelInfo>, String) {
-    cached_list(cache, "claude", force, || find_claude().and_then(|exe| fetch_claude(&exe)))
+/// `find` locates the program (Settings path first); it only runs when the cache is stale.
+pub fn claude_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std::path::PathBuf>) -> (Vec<ModelInfo>, String) {
+    cached_list(cache, "claude", force, || find().and_then(|exe| fetch_claude(&exe)))
 }
 
 fn fetch_codex(exe: &Path) -> Option<Vec<ModelInfo>> {
@@ -219,8 +219,8 @@ fn fetch_codex(exe: &Path) -> Option<Vec<ModelInfo>> {
     result.filter(|m| !m.is_empty())
 }
 
-pub fn codex_models(cache: &Path, force: bool) -> (Vec<ModelInfo>, String) {
-    cached_list(cache, "codex", force, || find_codex().and_then(|exe| fetch_codex(&exe)))
+pub fn codex_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std::path::PathBuf>) -> (Vec<ModelInfo>, String) {
+    cached_list(cache, "codex", force, || find().and_then(|exe| fetch_codex(&exe)))
 }
 
 fn unix_now() -> u64 {

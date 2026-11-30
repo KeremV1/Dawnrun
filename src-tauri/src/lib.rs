@@ -150,11 +150,11 @@ async fn refresh_quota(dir: String, claude: bool) -> Result<Quota, String> {
     use dawnrun_core::agents::{self, Launcher};
     let qp = queue(&dir)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(l) = agents::find_codex().and_then(|exe| dawnrun_core::queue::read_codex_limits(&qp, &Launcher::exe(exe))) {
+        if let Some(l) = agents::find_for("codex", &qp).and_then(|exe| dawnrun_core::queue::read_codex_limits(&qp, &Launcher::exe(exe))) {
             let _ = agents::write_json_atomic(&codex_limits_file(&qp), &l);
         }
         if claude {
-            if let Some(l) = agents::find_claude().and_then(|exe| agents::claude::read_limits(&Launcher::exe(exe))) {
+            if let Some(l) = agents::find_for("claude", &qp).and_then(|exe| agents::claude::read_limits(&Launcher::exe(exe))) {
                 let _ = agents::write_json_atomic(&qp.claude_limits, &l);
             }
         }
@@ -450,8 +450,8 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
             _ => String::new(),
         };
         let request = translate::request(mode, &text, &context);
-        let codex = agents::find_codex();
-        let claude = agents::find_claude();
+        let codex = agents::find_for("codex", &qp);
+        let claude = agents::find_for("claude", &qp);
         let left = |q: Option<AgentQuota>| q.and_then(|q| q.five_hour.left);
         let order = translate::pick(codex.as_ref().map(|_| left(codex_quota(&qp))), claude.as_ref().map(|_| left(claude_quota(&qp))));
         if order.is_empty() {
@@ -461,7 +461,7 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
         let mut errors = Vec::new();
         for agent in order {
             let got = if agent == "codex" {
-                let ids: Vec<String> = models::codex_models(&qp.models, false).0.into_iter().map(|m| m.id).collect();
+                let ids: Vec<String> = models::codex_models(&qp.models, false, || codex.clone()).0.into_iter().map(|m| m.id).collect();
                 let Some(model) = translate::codex_small_model(ids.iter().map(String::as_str)) else {
                     errors.push(t("err.luna_missing"));
                     continue;
@@ -544,10 +544,10 @@ async fn suggest_team(dir: String, id: Option<String>, prompt: Option<String>, a
         let brief = |l: Vec<models::ModelInfo>| -> Vec<ModelBrief> {
             l.into_iter().map(|m| ModelBrief { id: m.id, name: m.name, description: m.description, efforts: m.efforts, default_effort: m.default_effort }).collect()
         };
-        let codex_exe = agents::find_codex();
-        let claude_exe = agents::find_claude();
-        let codex = if codex_exe.is_some() { brief(models::codex_models(&qp.models, false).0) } else { vec![] };
-        let claude = if claude_exe.is_some() { brief(models::claude_models(&qp.data.join("models-claude.json"), false).0) } else { vec![] };
+        let codex_exe = agents::find_for("codex", &qp);
+        let claude_exe = agents::find_for("claude", &qp);
+        let codex = if codex_exe.is_some() { brief(models::codex_models(&qp.models, false, || codex_exe.clone()).0) } else { vec![] };
+        let claude = if claude_exe.is_some() { brief(models::claude_models(&qp.data.join("models-claude.json"), false, || claude_exe.clone()).0) } else { vec![] };
         let list_of = |agent: &str| if agent == "codex" { &codex } else { &claude };
         let request = ts::request(&prompt, &attachments, &codex, &claude);
 
@@ -642,6 +642,51 @@ fn set_default_effort(dir: String, effort: String) -> Result<(), String> {
         return Ok(());
     }
     dawnrun_core::defaults::set_default_effort(&queue(&dir)?, &effort).map_err(|e| e.to_string())
+}
+
+/// Both agents' status for the window.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AgentStatuses {
+    codex: dawnrun_core::agents::AgentStatus,
+    claude: dawnrun_core::agents::AgentStatus,
+}
+
+/// The last status check, with the program paths of the settings it was made for.
+#[derive(Default)]
+struct AgentStatusCache(std::sync::Mutex<Option<(std::time::Instant, [String; 2], AgentStatuses)>>);
+
+const AGENT_STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Installed / version / signed in for both agents. Free checks only (no prompt, no quota); the two agents
+/// are checked side by side. `recheck: false` answers from a result younger than 10 minutes.
+#[tauri::command]
+async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentStatusCache>) -> Result<AgentStatuses, String> {
+    use dawnrun_core::agents::{self, locate::custom_path};
+    use dawnrun_core::{defaults::Settings, queue::Agent};
+    if demo::enabled() {
+        return Ok(demo::agent_statuses());
+    }
+    let settings = Settings::load(&queue(&dir)?);
+    let key = [custom_path(Agent::Codex, &settings).to_string(), custom_path(Agent::Claude, &settings).to_string()];
+    if !recheck {
+        if let Some((at, k, s)) = cache.0.lock().map_err(|e| e.to_string())?.as_ref() {
+            if k == &key && at.elapsed() < AGENT_STATUS_TTL {
+                return Ok(s.clone());
+            }
+        }
+    }
+    let statuses = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::scope(|s| {
+            let codex = s.spawn(|| agents::agent_status(Agent::Codex, &settings));
+            let claude = agents::agent_status(Agent::Claude, &settings);
+            AgentStatuses { codex: codex.join().unwrap_or_default(), claude }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    *cache.0.lock().map_err(|e| e.to_string())? = Some((std::time::Instant::now(), key, statuses.clone()));
+    Ok(statuses)
 }
 
 /// All settings (Ayarlar), clamped; defaults for whatever the file does not say.
@@ -949,8 +994,8 @@ async fn models(dir: String, force: bool) -> Result<models::ModelLists, String> 
     let qp = queue(&dir)?;
     tauri::async_runtime::spawn_blocking(move || {
         let claude_cache = qp.data.join("models-claude.json");
-        let (claude, claude_source) = models::claude_models(&claude_cache, force);
-        let (codex, codex_source) = models::codex_models(&qp.models, force);
+        let (claude, claude_source) = models::claude_models(&claude_cache, force, || dawnrun_core::agents::find_for("claude", &qp));
+        let (codex, codex_source) = models::codex_models(&qp.models, force, || dawnrun_core::agents::find_for("codex", &qp));
         models::ModelLists { codex, claude, codex_source, claude_source }
     })
     .await
@@ -1146,9 +1191,10 @@ pub fn run() {
     apply_language(None);
     tauri::Builder::default()
         .manage(DictationState::default())
+        .manage(AgentStatusCache::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }

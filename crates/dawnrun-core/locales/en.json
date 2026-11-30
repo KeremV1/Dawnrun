@@ -114,5 +114,10 @@
   "err.dictation_missing": "The dictation model is not downloaded yet.",
   "export.folder_fallback": "folder",
   "export.folder_name": "{name} · version {stamp}",
-  "cli.no_such_job": "No such job: {id}"
+  "cli.no_such_job": "No such job: {id}",
+  "queue.agent_path_invalid": "❌ {agent}: the path set in Settings is not a file ({path}) — {agent} jobs are waiting.",
+  "status.custom_invalid": "The path set in Settings is not a file.",
+  "status.not_found": "Not found. Install it or set its path in Settings.",
+  "status.version_failed": "Found, but it did not report a version.",
+  "status.not_signed_in": "Not signed in. Sign in once in the terminal, the editor extension or the app."
 }

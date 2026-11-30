@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import logoUrl from '../assets/dawnrun-256.png';
 import { t, tp, setLang, lang, locale, resolveLang, LANGS, LANGUAGE_NAMES, type Lang, type MessageKey } from './i18n';
 
@@ -123,9 +124,141 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
   host.append(head);
   host.classList.toggle('inactive', !isOn(agent));
   host.title = isOn(agent) ? '' : OFF(agent);
-  if (!isOn(agent)) head.append(el('span', 'soon', t('agent.off')));
+  head.insertBefore(statusChip(agent), head.querySelector('.badge'));
+  const hint = snap?.demo ? null : agentHint(agent);
+  if (hint) { host.append(hint); return; }
   if (!q) { host.append(el('div', 'quota-empty', t('quota.notRead'))); return; }
   host.append(quotaRow(t('quota.fiveHour'), q.fiveHour, false), quotaRow(t('quota.weekly'), q.weekly, true));
+}
+
+// ---------------------------------------------------------------- agent status (installed / signed in)
+interface AgentStatus {
+  installed: boolean; path: string | null; source: 'custom' | 'path' | 'installer' | 'desktop' | 'editor' | 'none';
+  editor: string | null; version: string | null; signedIn: boolean | null; customPathInvalid: boolean; detail: string | null;
+}
+type AgentStatuses = Record<Agent, AgentStatus>;
+type AgentState = 'off' | 'missing' | 'signedOut' | 'ready' | 'checking';
+const INSTALL_URL: Record<Agent, string> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
+const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude' };
+let agentStatus: AgentStatuses | null = null;
+let agentChecking = false;
+let agentCheckedAt = 0;
+let redrawAgentTab: (() => void) | null = null;   // set while Settings is open
+let setupBox: HTMLElement | null = null;           // the "Connect an agent" dialog, while open
+
+/** `enabled` lets Settings pass its unsaved toggle. */
+function agentState(a: Agent, enabled = isOn(a)): AgentState {
+  if (!enabled) return 'off';
+  const s = agentStatus?.[a];
+  if (!s) return 'checking';
+  if (!s.installed || s.customPathInvalid) return 'missing';
+  if (s.signedIn === false) return 'signedOut';
+  return 'ready';
+}
+const isMissing = (a: Agent) => { const s = agentStatus?.[a]; return !!s && (!s.installed || s.customPathInvalid); };
+/** A short reason the agent can't be used right now, or null. */
+function agentProblem(a: Agent): string | null {
+  const s = agentStatus?.[a];
+  if (!s) return null;
+  if (s.customPathInvalid) return t('agent.problem.badPath', { agent: AGENT_NAME[a] });
+  if (!s.installed) return t('agent.problem.missing', { agent: AGENT_NAME[a] });
+  if (s.signedIn === false) return t('agent.problem.signedOut', { agent: AGENT_NAME[a] });
+  return null;
+}
+function statusChip(a: Agent, enabled = isOn(a)) {
+  const st = agentState(a, enabled);
+  const badPath = st === 'missing' && !!agentStatus?.[a].customPathInvalid;
+  const text = agentChecking && st !== 'off' ? t('agent.st.checking') : badPath ? t('agent.st.badPath') : t(`agent.st.${st}` as MessageKey);
+  const tone = st === 'ready' ? 'ok' : st === 'missing' ? 'bad' : st === 'signedOut' ? 'warn' : 'idle';
+  const checking = agentChecking && st !== 'off';
+  const c = el('span', `astat ${checking ? 'idle' : tone}`);
+  if (checking) c.append(el('i', 'spin'));
+  c.append(text);
+  const tip = st === 'off' ? OFF(a) : agentStatus?.[a].detail ?? '';
+  if (tip) c.title = tip;
+  return c;
+}
+async function checkAgents(recheck: boolean): Promise<void> {
+  if (!dir || agentChecking) return;
+  agentChecking = true; redrawAgentStatus();
+  try { agentStatus = await invoke<AgentStatuses>('agent_status', { dir, recheck }); agentCheckedAt = Date.now(); }
+  catch (e) { toast(String(e)); }
+  finally { agentChecking = false; }
+  redrawAgentStatus();
+  // the "Connect an agent" dialog closes itself once something is found
+  if (setupBox && $('dialog').contains(setupBox) && AGENTS.some((a) => agentStatus?.[a].installed)) closeDialog();
+}
+function redrawAgentStatus() {
+  if (snap) render(snap);
+  redrawAgentTab?.();
+}
+function checkAgainButton(cls = 'link-btn') {
+  const b = el('button', cls, agentChecking ? t('agent.checking') : t('agent.checkAgain'));
+  b.disabled = agentChecking;
+  b.onclick = () => void checkAgents(true);
+  return b;
+}
+function installLink(a: Agent) {
+  const link = el('button', 'link-btn', t('agent.installPage'));
+  link.onclick = () => void openUrl(INSTALL_URL[a]).catch((e) => toast(String(e)));
+  return link;
+}
+function signInCommand(a: Agent) {
+  const cmd = el('div', 'agent-hint-cmd'); cmd.append(el('code', '', SIGN_IN[a]));
+  if (a === 'claude') cmd.append(el('span', '', t('agent.hint.thenType')), el('code', '', '/login'));
+  return cmd;
+}
+/** What to do when the agent can't run: install link, or the sign-in command. */
+function agentHint(a: Agent, withCheck = true): HTMLElement | null {
+  const st = agentState(a);
+  if (st !== 'missing' && st !== 'signedOut') return null;
+  const box = el('div', 'agent-hint');
+  const acts = el('div', 'agent-hint-acts');
+  if (st === 'missing') {
+    const bad = !!agentStatus?.[a].customPathInvalid;
+    box.append(el('span', '', bad ? t('agent.hint.badPath', { agent: AGENT_NAME[a] }) : t('agent.hint.install', { agent: AGENT_NAME[a] })));
+    acts.append(installLink(a));
+  } else {
+    box.append(el('span', '', t('agent.hint.signIn')), signInCommand(a));
+  }
+  if (withCheck) acts.append(checkAgainButton());
+  if (acts.childElementCount) box.append(acts);
+  return box;
+}
+function sourceLabel(s: AgentStatus): string {
+  switch (s.source) {
+    case 'custom': return t('agent.src.custom');
+    case 'path': return t('agent.src.path');
+    case 'installer': return t('agent.src.installer');
+    case 'desktop': return t('agent.src.desktop');
+    case 'editor': return t('agent.src.editor', { editor: s.editor ?? '' }).trim();
+    default: return '';
+  }
+}
+const SETUP_SEEN = 'dawnrun.agentSetupSeen';
+/** First run with no agent found: one themed dialog that says how to get one. Shown once. */
+function maybeShowSetup() {
+  if (snap?.demo || !agentStatus || !AGENTS.every(isMissing)) return;
+  try { if (localStorage.getItem(SETUP_SEEN)) return; } catch { /* private mode */ }
+  if (!$('dialog').hidden) return;
+  const dismiss = () => { try { localStorage.setItem(SETUP_SEEN, '1'); } catch { /* private mode */ } closeDialog(); };
+  const cards = AGENTS.map((a) => {
+    const c = el('div', `agent-card ${a}`);
+    const head = el('div', 'setup-head'); head.append(el('i', `dot ${a}`), el('strong', 'grow', AGENT_NAME[a]), installLink(a));
+    c.append(head, el('div', 'muted small', t('agent.setup.afterInstall')), signInCommand(a));
+    return c;
+  });
+  const again = el('button', 'primary', t('agent.checkAgain'));
+  again.onclick = async () => {
+    again.disabled = true; again.textContent = t('agent.checking');
+    await checkAgents(true);
+    if (setupBox && $('dialog').contains(setupBox)) { again.disabled = false; again.textContent = t('agent.checkAgain'); toast(t('agent.setup.stillNone')); }
+  };
+  const box = openDialog(t('agent.setup.title'), t('agent.setup.sub'), [...cards, el('p', 'muted small', t('agent.setup.note'))], [again]);
+  setupBox = box;
+  const later = box.querySelector<HTMLButtonElement>('.actions button');
+  if (later) { later.textContent = t('agent.setup.later'); later.onclick = dismiss; }
+  onDialogClose = () => { setupBox = null; };
 }
 
 // ---------------------------------------------------------------- rows
@@ -1272,7 +1405,9 @@ function optionRow(label: string, hint: string | null, build: (host: HTMLElement
 /** An agent choice; an agent switched off in Ayarlar is shown with "kapalı" and cannot be picked. */
 function agentOpt(a: Agent, selected: boolean, onPick: () => void) {
   const b = opt(AGENT_NAME[a], selected, a, onPick);
-  if (!isOn(a) && !selected) { b.classList.add('inactive'); b.onclick = null; b.title = OFF(a); b.append(el('span', 'soon', t('agent.off'))); }
+  if (!isOn(a) && !selected) { b.classList.add('inactive'); b.onclick = null; b.title = OFF(a); b.append(el('span', 'soon', t('agent.off'))); return b; }
+  const problem = isOn(a) ? agentProblem(a) : null;
+  if (problem) { b.title = problem; b.append(el('span', 'soon', t(agentState(a) === 'signedOut' ? 'agent.st.signedOut' : 'agent.st.missing'))); }
   return b;
 }
 function opt(text: string, selected: boolean, agent: Agent | null, onPick: () => void, title?: string) {
@@ -1344,7 +1479,7 @@ function openDrawer(it: Item) {
     const fallback = defaultModel(agent) ?? null;
     const src = models ? (agent === 'codex' ? models.codexSource : models.claudeSource) : null;
     const modelHint = !models ? t('model.loading')
-      : src === 'none' ? t('model.listFailed', { agent: AGENT_NAME[agent] })
+      : src === 'none' ? (agentProblem(agent) ?? t('model.listFailed', { agent: AGENT_NAME[agent] }))
       : `${tp('model.listInfo', list.length, { agent: AGENT_NAME[agent] })}${src === 'live' ? t('model.justUpdated') : ''}`;
     const modelSec = optionRow(t('model.cap'), modelHint, (o) => {
       o.append(opt(fallback ? t('common.defaultNamed', { name: fallback.name }) : t('common.default'), !it.model, null, () => { if (editable && it.model) void savePatch(it, { model: null, effort: null }); },
@@ -1467,7 +1602,7 @@ async function startQueue(parallel: number, agent: Agent | null, ids: string[]) 
 }
 
 // ---------------------------------------------------------------- settings
-interface AgentSettings { enabled: boolean; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
+interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
 interface Settings {
   general: { parallel: number; keepAwake: boolean };
   dictation: { model: 'base' | 'small' };
@@ -1476,14 +1611,14 @@ interface Settings {
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
   planner: { switchBelowLeft: number };
 }
-const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
+const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
 function defaultSettings(): Settings {
   return {
     general: { parallel: 1, keepAwake: true },
     dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true) },
-    team: { roleBlockUsed: 99, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
+    team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
     planner: { switchBelowLeft: 25 },
   };
 }
@@ -1500,39 +1635,128 @@ function mergeSettings(x: Partial<Settings> | null | undefined): Settings {
 }
 let settings: Settings = defaultSettings();
 let settingsTab = 'general';
+let openLangDemo = false; // demo mode only: settings:look:open
 
-/** A small number box with a % unit, for thresholds. */
-function numBox(value: number, min: number, max: number, onChange: (v: number) => void, disabled = false, unit = '%') {
-  const w = el('span', 'num-box');
-  const i = el('input', 'dlg-input num-input'); i.type = 'number'; i.min = String(min); i.max = String(max); i.step = '1';
-  i.value = String(value); i.disabled = disabled;
-  i.onchange = () => { const v = Math.max(min, Math.min(max, Math.round(Number(i.value) || 0))); i.value = String(v); onChange(v); };
-  // "%10" reads with the sign first in Turkish; a count reads "4 members"
-  if (unit === '%') w.append(el('span', 'unit', unit), i); else w.append(i, el('span', 'unit', unit));
+/** A bordered number field with its unit inside. With a placeholder, 0 shows as an empty field (e.g. "No limit"). */
+function numBox(value: number, min: number, max: number, onChange: (v: number) => void, disabled = false, unit = '%', placeholder = '') {
+  const w = el('span', `num-field${disabled ? ' off' : ''}`);
+  const i = el('input', 'num-input'); i.type = 'number'; i.min = String(min); i.max = String(max); i.step = '1';
+  i.value = placeholder && value === 0 ? '' : String(value); i.disabled = disabled;
+  if (placeholder) i.placeholder = placeholder;
+  i.onchange = () => {
+    if (placeholder && i.value.trim() === '') { onChange(0); return; }
+    const v = Math.max(min, Math.min(max, Math.round(Number(i.value) || 0)));
+    i.value = placeholder && v === 0 ? '' : String(v); onChange(v);
+  };
+  w.append(i); if (unit) w.append(el('span', 'unit', unit));
   return w;
 }
-/** One settings line: label (its explanation in the tooltip), control, optional "yakında". */
-function setLine(label: string, tip: string, control: HTMLElement, later = false) {
-  const li = el('div', `set-line${later ? ' later' : ''}`);
-  const l = el('span', 'set-label', label); l.title = tip;
-  li.append(l, control);
-  if (later) { li.append(el('span', 'soon', t('common.soon'))); li.title = `${tip}\n\n${t('settings.laterTip')}`; }
+/** One settings row: label with a short line under it on the left, the control on the right. `stack` puts the control under the label. */
+function setLine(label: string, desc: string, control: HTMLElement, stack = false) {
+  const li = el('div', `set-row${stack ? ' stack' : ''}`);
+  const text = el('div', 'set-text'); text.append(el('div', 'set-label', label));
+  if (desc) text.append(el('div', 'set-desc', desc));
+  li.append(text, control);
   return li;
 }
-function choice<T extends string>(items: [T, string, boolean?][], cur: T, onPick: (v: T) => void) {
-  const o = el('div', 'opts');
-  for (const [v, text, later] of items) {
-    const b = opt(text, cur === v, null, () => { if (!later && cur !== v) onPick(v); });
-    if (later) { b.disabled = true; b.title = t('common.soonTip'); }
+/** One segmented control: a single bordered container with equal segments. */
+function choice<T extends string>(items: [T, string][], cur: T, onPick: (v: T) => void, fill = false) {
+  const o = el('div', `segc${fill ? ' fill' : ''}`); o.setAttribute('role', 'radiogroup');
+  for (const [v, text] of items) {
+    const b = el('button', cur === v ? 'on' : '', text); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(cur === v));
+    b.onclick = () => { if (cur !== v) onPick(v); };
     o.append(b);
   }
   return o;
 }
-function toggle(on: boolean, text: string, onFlip: (v: boolean) => void, disabled = false) {
-  const b = el('button', `toggle${on ? ' on' : ''}`);
-  b.append(el('i', 'tick', on ? '✓' : ''), el('span', '', text));
+/** A themed dropdown (replaces a native <select>): the list is a popover on <body>, so no dialog clips it. */
+function dropdown<T extends string>(items: [T, string][], cur: T, onPick: (v: T) => void, label = '') {
+  const btn = el('button', 'dd'); btn.type = 'button';
+  btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); if (label) btn.setAttribute('aria-label', label);
+  const text = el('span', 'dd-text'); btn.append(text, el('i', 'dd-chev'));
+  const nameOf = (v: T) => items.find(([k]) => k === v)?.[1] ?? '';
+  text.textContent = nameOf(cur);
+  let pop: HTMLElement | null = null;
+  let active = 0;
+  let gone: MutationObserver | null = null;
+  const close = (refocus = false) => {
+    if (!pop) return;
+    pop.remove(); pop = null; btn.setAttribute('aria-expanded', 'false');
+    window.removeEventListener('keydown', onKey, true); window.removeEventListener('mousedown', onOutside, true);
+    window.removeEventListener('blur', onBlur); window.removeEventListener('resize', onBlur); window.removeEventListener('scroll', onScroll, true);
+    gone?.disconnect(); gone = null;
+    if (refocus) btn.focus();
+  };
+  const onBlur = () => close();
+  const onScroll = (e: Event) => { if (!pop?.contains(e.target as Node)) close(); };
+  const onOutside = (e: MouseEvent) => { if (!pop?.contains(e.target as Node) && !btn.contains(e.target as Node)) close(); };
+  const options = () => [...(pop?.querySelectorAll<HTMLElement>('[role=option]') ?? [])];
+  const mark = (i: number) => {
+    const o = options(); if (!o.length) return;
+    active = (i + o.length) % o.length;
+    o.forEach((n, k) => n.classList.toggle('act', k === active));
+    pop?.setAttribute('aria-activedescendant', o[active].id); o[active].scrollIntoView({ block: 'nearest' });
+  };
+  const pick = (v: T) => { cur = v; text.textContent = nameOf(v); close(true); onPick(v); };
+  function onKey(e: KeyboardEvent) {
+    if (!pop) return;
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); close(true); }
+    else if (e.key === 'Tab') close();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); mark(active + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); mark(0); }
+    else if (e.key === 'End') { e.preventDefault(); mark(-1); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[active][0]); }
+  }
+  const open = () => {
+    if (pop) return;
+    const p = el('div', 'dd-pop'); p.setAttribute('role', 'listbox'); p.tabIndex = -1;
+    if (label) p.setAttribute('aria-label', label);
+    const uid = Math.random().toString(36).slice(2, 7);
+    items.forEach(([v, name], i) => {
+      const o = el('div', 'dd-opt'); o.setAttribute('role', 'option'); o.id = `dd-${uid}-${i}`; o.setAttribute('aria-selected', String(v === cur));
+      o.append(el('span', 'dd-name', name), el('i', 'dd-check'));
+      o.onmouseenter = () => mark(i);
+      o.onclick = () => pick(v);
+      p.append(o);
+    });
+    document.body.append(p); pop = p; btn.setAttribute('aria-expanded', 'true');
+    const r = btn.getBoundingClientRect();
+    p.style.minWidth = `${r.width}px`;
+    const h = Math.min(p.scrollHeight, 320);
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < h && above > below;
+    p.style.maxHeight = `${Math.min(320, Math.max(96, up ? above : below))}px`;
+    const ph = Math.min(h, parseFloat(p.style.maxHeight));
+    p.style.top = `${up ? r.top - ph - 4 : r.bottom + 4}px`;
+    p.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - p.offsetWidth - 8))}px`;
+    if (up) p.classList.add('up');
+    mark(Math.max(0, items.findIndex(([v]) => v === cur)));
+    window.addEventListener('keydown', onKey, true); window.addEventListener('mousedown', onOutside, true);
+    window.addEventListener('blur', onBlur); window.addEventListener('resize', onBlur); window.addEventListener('scroll', onScroll, true);
+    // closing the dialog (or redrawing the tab) removes the button: drop the popover with it
+    gone = new MutationObserver(() => { if (!btn.isConnected) close(); }); gone.observe(document.body, { childList: true, subtree: true });
+  };
+  btn.onclick = () => (pop ? close() : open());
+  btn.onkeydown = (e) => { if (!pop && ['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); open(); } };
+  btn.onkeyup = (e) => { if (e.key === ' ') e.preventDefault(); };
+  return Object.assign(btn, { openList: open });
+}
+/** An on/off switch; the label is for screen readers only. */
+function toggle(on: boolean, label: string, onFlip: (v: boolean) => void, disabled = false) {
+  const b = el('button', `switch${on ? ' on' : ''}`);
+  b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(on)); b.setAttribute('aria-label', label);
   b.disabled = disabled; b.onclick = () => onFlip(!on);
   return b;
+}
+/** Read-only path field with a "Change…" button and, for a custom path, "Use automatic". */
+function pathRow(shown: string, changeLabel: string, onChange: () => void, onAuto?: () => void) {
+  const row = el('div', 'path-row');
+  const code = el('code', 'path', shown || '—'); if (shown) code.title = shown;
+  const change = el('button', 'btn-sm', changeLabel); change.onclick = onChange;
+  row.append(code, change);
+  if (onAuto) { const auto = el('button', 'link-btn', t('agent.path.auto')); auto.onclick = onAuto; row.append(auto); }
+  return row;
 }
 
 /** Ayarlar: general defaults, agents, quota thresholds and handover, team, appearance. */
@@ -1545,88 +1769,101 @@ function showSettings() {
   const draw = () => {
     bar.replaceChildren(...tabs.map(([k, label]) => { const b = el('button', settingsTab === k ? 'on' : '', label); b.onclick = () => { settingsTab = k; draw(); }; return b; }));
     pane.replaceChildren();
-    const sec = (title: string, sub?: string) => {
-      const x = el('section', 'set-sec'); const h = el('div', 'pick-head'); h.append(el('span', 'cap', title));
-      if (sub) h.append(el('span', 'muted small', sub));
-      x.append(h); pane.append(x); return x;
+    const group = (title: string) => {
+      const x = el('section', 'set-sec'); x.append(el('h4', 'set-group', title));
+      const rows = el('div', 'set-rows'); x.append(rows); pane.append(x); return rows;
     };
+    const plain = () => { const rows = el('div', 'set-rows'); pane.append(rows); return rows; };
     if (settingsTab === 'general') {
-      const e = sec(t('settings.effort.cap'), t('settings.effort.sub'));
-      e.append(choice(['low', 'medium', 'high', 'xhigh', 'max'].map((v) => [v, EFFORT_NAME[v] ?? v] as [string, string]), pick, (v) => { pick = v; draw(); }));
-      e.append(el('p', 'muted small', t('settings.effort.note')));
-      const r = sec(t('settings.run.cap'));
-      r.append(setLine(t('settings.parallel.label'), t('settings.parallel.tip'),
-        choice([1, 2, 3, 4, 5].map((n) => [String(n), n === 1 ? t('settings.parallel.serial') : tp('count.jobs', n)] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
-      r.append(setLine(t('settings.awake.label'), t('settings.awake.tip'),
-        toggle(st.general.keepAwake, st.general.keepAwake ? t('common.on') : t('common.off'), (v) => { st.general.keepAwake = v; draw(); })));
+      const r = plain();
+      r.append(setLine(t('settings.effort.label'), t('settings.effort.desc'),
+        choice(['low', 'medium', 'high', 'xhigh', 'max'].map((v) => [v, EFFORT_NAME[v] ?? v] as [string, string]), pick, (v) => { pick = v; draw(); })));
+      r.append(setLine(t('settings.parallel.label'), t('settings.parallel.desc'),
+        choice([1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
+      r.append(setLine(t('settings.awake.label'), t('settings.awake.desc'),
+        toggle(st.general.keepAwake, t('settings.awake.label'), (v) => { st.general.keepAwake = v; draw(); })));
       if (dictation.engine === 'whisper') {
-        r.append(setLine(t('settings.dictation.label'), t('settings.dictation.tip'),
+        r.append(setLine(t('settings.dictation.label'), t('settings.dictation.desc'),
           choice([['base', t('settings.dictation.base')], ['small', t('settings.dictation.small')]] as ['base' | 'small', string][], st.dictation.model, (v) => { st.dictation.model = v; draw(); })));
       }
-      const f = sec(t('settings.projects.cap'), t('settings.projects.sub'));
-      const row = el('div', 'opts folder'); row.append(el('code', 'path', joinPath(dir, 'Projects')));
-      const openF = el('button', '', t('common.open')); openF.onclick = () => invoke('open_folder', { path: joinPath(dir, 'Projects') }).catch((x) => toast(String(x)));
-      row.append(openF); f.append(row);
+      const folder = joinPath(dir, 'Projects');
+      const pr = pathRow(folder, t('common.open'), () => invoke('open_folder', { path: folder }).catch((x) => toast(String(x))));
+      pr.classList.add('narrow');
+      r.append(setLine(t('settings.projects.label'), t('settings.projects.desc'), pr));
     } else if (settingsTab === 'agents') {
-      const a = sec(t('settings.agents.cap'), t('settings.agents.sub'));
-      for (const ag of AGENTS) {
-        const line = el('div', `agent-line ${ag}`);
-        const src = ag === 'codex' ? models?.codexSource : models?.claudeSource;
-        const n = models?.[ag]?.length ?? 0;
-        const state = !models ? ['off', t('settings.agents.checking')] : src === 'none' ? ['off', t('settings.agents.notFound')] : ['on', tp('settings.agents.connected', n)];
-        const desc = ag === 'codex' ? t('settings.agents.codexDesc') : t('settings.agents.claudeDesc');
-        const nameBox = el('div', 'grow'); nameBox.append(el('strong', '', AGENT_NAME[ag]), el('div', 'muted small', desc));
-        line.append(el('i', `dot ${ag}`), nameBox, el('span', `state ${state[0]}`, state[1]),
-          toggle(st.agents[ag].enabled, t('settings.agents.enabled'), (v) => { st.agents[ag].enabled = v; draw(); }));
-        a.append(line);
-      }
-    } else if (settingsTab === 'quota') {
-      pane.append(el('p', 'muted small set-intro', t('settings.quota.intro')));
+      const head = el('div', 'tab-head'); head.append(el('span', 'muted', t('settings.agents.intro')), checkAgainButton('btn-sm'));
+      pane.append(head);
       for (const ag of AGENTS) {
         const c = st.agents[ag];
-        const box = sec(AGENT_NAME[ag].toLocaleUpperCase(locale()), c.enabled ? undefined : t('agent.off'));
-        box.classList.add('agent-card', ag);
-        box.append(setLine(t('settings.quota.newJob'), t('settings.quota.newJobTip'),
-          numBox(c.minLeft5h, 0, 90, (v) => (c.minLeft5h = v))));
-        box.append(setLine(t('settings.quota.weekly'), t('settings.quota.weeklyTip'),
-          numBox(c.stopLeftWeekly, 0, 50, (v) => (c.stopLeftWeekly = v))));
-        box.append(setLine(t('settings.quota.whenLow'), t('settings.quota.whenLowTip'),
+        const s = agentStatus?.[ag];
+        const card = el('div', `acard ${ag}${c.enabled ? '' : ' off'}`);
+        const line = el('div', 'acard-head');
+        line.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]), statusChip(ag, c.enabled), el('span', 'grow'),
+          toggle(c.enabled, `${AGENT_NAME[ag]} · ${t('settings.agents.enabled')}`, (v) => { c.enabled = v; draw(); }));
+        card.append(line);
+        const hint = c.enabled ? agentHint(ag, false) : null;
+        if (hint) card.append(hint);
+        else {
+          const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s)].filter(Boolean).join(' · ') : '';
+          if (info) card.append(el('div', 'muted small', info));
+        }
+        const shown = c.path || s?.path || '';
+        card.append(pathRow(shown, t('common.change'), async () => {
+          const f = await open({ multiple: false, directory: false, title: t('agent.path.pickTitle', { agent: AGENT_NAME[ag] }) });
+          if (typeof f === 'string') { c.path = f; draw(); }
+        }, c.path ? () => { c.path = ''; draw(); } : undefined));
+        if (c.path !== (settings.agents[ag].path ?? '')) card.append(el('div', 'muted small', t('agent.path.unsaved')));
+        pane.append(card);
+      }
+    } else if (settingsTab === 'quota') {
+      const head = el('div', 'tab-head'); head.append(el('span', 'muted', t('settings.quota.intro'))); pane.append(head);
+      const grid = el('div', 'qgrid'); pane.append(grid);
+      for (const ag of AGENTS) {
+        const c = st.agents[ag];
+        const card = el('div', `qcard ${ag}${c.enabled ? '' : ' off'}`);
+        const h = el('div', 'acard-head'); h.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]));
+        if (!c.enabled) h.append(el('span', 'muted small', t('agent.off')));
+        card.append(h);
+        const rows = el('div', 'set-rows'); card.append(rows);
+        rows.append(setLine(t('settings.quota.newJob'), '', numBox(c.minLeft5h, 0, 90, (v) => (c.minLeft5h = v))));
+        rows.append(setLine(t('settings.quota.weekly'), '', numBox(c.stopLeftWeekly, 0, 50, (v) => (c.stopLeftWeekly = v))));
+        rows.append(setLine(t('settings.quota.whenLow'), '',
           choice([['wait', t('settings.quota.wait')], ['handover', t('settings.quota.handover')]] as ['wait' | 'handover', string][], c.whenLow, (v) => {
             c.whenLow = v;
             // with two agents the fallback is simply the other one
             c.fallbackOrder = v === 'handover' ? AGENTS.filter((x) => x !== ag) : [];
             draw();
-          })));
-        box.append(setLine(t('settings.quota.handoverAt'), t('settings.quota.handoverAtTip'),
-          numBox(c.handoverWhenLeft, 0, 100, (v) => (c.handoverWhenLeft = v), c.whenLow !== 'handover')));
+          }, true), true));
+        rows.append(setLine(t('settings.quota.handoverAt'), '', numBox(c.handoverWhenLeft, 0, 100, (v) => (c.handoverWhenLeft = v), c.whenLow !== 'handover')));
+        grid.append(card);
       }
     } else if (settingsTab === 'team') {
-      const tm2 = sec(t('settings.team.members'));
-      const leadState = () => (st.team.fallbackLeadUsed >= 100 ? t('settings.team.leadOff') : t('settings.team.leadOn'));
-      const leadNote = el('p', 'muted small', leadState());
-      tm2.append(setLine(t('settings.team.limit'), t('settings.team.limitTip'),
-        numBox(st.team.roleBlockUsed, 50, 100, (v) => (st.team.roleBlockUsed = v))));
-      tm2.append(setLine(t('settings.team.out'), t('settings.team.outTip'),
+      const tm = group(t('settings.team.members'));
+      tm.append(setLine(t('settings.team.limit'), t('settings.team.limitDesc'), numBox(st.team.roleBlockUsed, 50, 100, (v) => (st.team.roleBlockUsed = v))));
+      tm.append(setLine(t('settings.team.out'), t('settings.team.outDesc'),
         choice([['leadDoesIt', t('settings.team.leadDoes')], ['otherRole', t('settings.team.otherRole')]] as ['leadDoesIt' | 'otherRole', string][], st.team.roleFallback, (v) => { st.team.roleFallback = v; draw(); })));
-      tm2.append(setLine(t('settings.team.maxParallel'), t('settings.team.maxParallelTip'), numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, t('unit.members'))));
-      const l = sec(t('settings.team.leadCap'));
-      l.append(setLine(t('settings.team.backup'), t('settings.team.backupTip'),
-        numBox(st.team.fallbackLeadUsed, 50, 100, (v) => { st.team.fallbackLeadUsed = v; leadNote.textContent = leadState(); })));
-      l.append(leadNote);
-      const p = sec(t('settings.team.plannerCap'), t('suggest.go'));
-      p.append(setLine(t('settings.team.switch'), t('settings.team.switchTip'),
-        numBox(st.planner.switchBelowLeft, 0, 90, (v) => (st.planner.switchBelowLeft = v))));
-      p.append(el('p', 'muted small', t('settings.team.current', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) })));
+      tm.append(setLine(t('settings.team.maxParallel'), t('settings.team.maxParallelDesc'), numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, '', t('settings.team.noLimit'))));
+      const l = group(t('settings.team.leadCap'));
+      const leadOn = st.team.fallbackLeadUsed < 100;
+      l.append(setLine(t('settings.team.backup'), t('settings.team.backupDesc'),
+        toggle(leadOn, t('settings.team.backup'), (v) => { st.team.fallbackLeadUsed = v ? 90 : 100; draw(); })));
+      l.append(setLine(t('settings.team.backupAt'), t('settings.team.backupAtDesc'),
+        numBox(st.team.fallbackLeadUsed, 50, 99, (v) => (st.team.fallbackLeadUsed = v), !leadOn)));
+      const p = group(t('settings.team.plannerCap'));
+      p.append(setLine(t('settings.team.switch'), t('settings.team.switchDesc'), numBox(st.planner.switchBelowLeft, 0, 90, (v) => (st.planner.switchBelowLeft = v))));
+      p.append(el('div', 'set-note', t('settings.team.current', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) })));
     } else {
-      const th = sec(t('settings.theme.cap'));
-      th.append(choice([['system', t('settings.theme.system')], ['light', t('settings.theme.light')], ['dark', t('settings.theme.dark')]] as [ThemeChoice, string][], st.appearance.theme, (v) => { st.appearance.theme = v; applyTheme(v); draw(); }));
-      th.append(el('p', 'muted small', t('settings.theme.note')));
-      const lg = sec(t('settings.language.cap'));
-      lg.append(choice([['system', t('settings.theme.system')], ...LANGS.map((l) => [l, LANGUAGE_NAMES[l]] as [Lang, string])] as ['system' | Lang, string][], st.appearance.language, (v) => { st.appearance.language = v; draw(); }));
-      lg.append(el('p', 'muted small', t('settings.language.note')));
+      const r = plain();
+      r.append(setLine(t('settings.theme.label'), t('settings.theme.desc'),
+        choice([['system', t('settings.theme.system')], ['light', t('settings.theme.light')], ['dark', t('settings.theme.dark')]] as [ThemeChoice, string][], st.appearance.theme, (v) => { st.appearance.theme = v; applyTheme(v); draw(); })));
+      const langs: [string, string][] = [['system', t('settings.theme.system')], ...LANGS.map((x) => [x, LANGUAGE_NAMES[x]] as [string, string])];
+      const sel = dropdown(langs, st.appearance.language as string, (v) => { st.appearance.language = v as 'system' | Lang; }, t('settings.language.label'));
+      if (openLangDemo) { openLangDemo = false; window.setTimeout(() => sel.openList(), 300); }
+      r.append(setLine(t('settings.language.label'), t('settings.language.desc'), sel));
     }
   };
   draw();
+  redrawAgentTab = () => { if (settingsTab === 'agents') draw(); };
   const before = settings.appearance.theme;
   const beforeLang = settings.appearance.language;
   let saved = false;
@@ -1634,7 +1871,9 @@ function showSettings() {
   save.onclick = async () => {
     try {
       if (pick !== defaultEffort) await invoke('set_default_effort', { dir, effort: pick });
+      const pathChanged = AGENTS.some((a) => (st.agents[a].path ?? '') !== (settings.agents[a].path ?? ''));
       settings = mergeSettings(await invoke<Settings>('save_settings', { dir, settings: st }));
+      if (pathChanged) void checkAgents(true);
       await loadDictationInfo();
     } catch (e) { toast(String(e)); return; }
     saved = true; defaultEffort = pick; applyTheme(settings.appearance.theme);
@@ -1646,7 +1885,7 @@ function showSettings() {
   const box = openDialog(t('settings.title'), t('settings.sub'), [bar, pane], [save]);
   box.classList.add('wide');
   // closing without saving puts a previewed theme back
-  onDialogClose = () => { if (!saved) applyTheme(before); };
+  onDialogClose = () => { redrawAgentTab = null; if (!saved) applyTheme(before); };
 }
 
 /** "Claude · Opus 5.5 · Orta · ekip: 3 rol" — the model and effort the engine will use, defaults included. */
@@ -1945,6 +2184,8 @@ async function main() {
   // an older window kept the theme only in the browser store; the settings file wins once it names one
   if (!forced) applyTheme(settings.appearance.theme === 'system' ? storedTheme() : settings.appearance.theme);
   await refresh();
+  void checkAgents(false).then(maybeShowSetup);
+  window.addEventListener('focus', () => { if (agentCheckedAt && Date.now() - agentCheckedAt > 10 * 60 * 1000) void checkAgents(true); });
   const demoOpen = await invoke<{ row: number | null; dialog: string | null } | null>('demo_open');
   if ((demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') && demoOpen.row && snap?.items[demoOpen.row - 1]) {
     // a sample suggestion with a second opinion, and the ⚙ settings open (screenshots only)
@@ -1967,7 +2208,7 @@ async function main() {
   else if (demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') window.setTimeout(() => document.querySelector('.drawer .suggest-btn')?.scrollIntoView({ block: 'start' }), 2500);
   else if (demoOpen?.dialog === 'new') { await loadModels(); openComposer(); }
   else if (demoOpen?.dialog === 'snapshots') window.setTimeout(() => document.querySelector('.drawer .snaps')?.scrollIntoView({ block: 'start' }), 1500);
-  else if (demoOpen?.dialog?.startsWith('settings')) { await loadModels(); settingsTab = demoOpen.dialog.split(':')[1] ?? 'general'; showSettings(); }
+  else if (demoOpen?.dialog?.startsWith('settings')) { await loadModels(); const parts = demoOpen.dialog.split(':'); settingsTab = parts[1] ?? 'general'; openLangDemo = parts[2] === 'open'; showSettings(); }
   else if (demoOpen?.dialog === 'start') showStart(null);
   else if (demoOpen?.dialog === 'parallel') showParallel();
   else if (demoOpen?.dialog === 'stop') showStop(true);
