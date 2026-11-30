@@ -1300,10 +1300,11 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
   return b;
 }
 
-interface Draft { title: string; prompt: string; agent: Agent; model: string | null; effort: string | null; cwd: string | null; roles: Role[]; attachments: string[]; team: boolean }
-function emptyDraft(): Draft { return { title: '', prompt: '', agent: 'claude', model: null, effort: null, cwd: null, roles: [], attachments: [], team: false }; }
+interface Draft { title: string; prompt: string; agent: Agent; model: string | null; effort: string | null; cwd: string | null; roles: Role[]; attachments: string[]; team: boolean; chosen: boolean }
+/** `chosen`: the user picked Codex, Claude or a team; nothing is picked for them. */
+function emptyDraft(): Draft { return { title: '', prompt: '', agent: 'claude', model: null, effort: null, cwd: null, roles: [], attachments: [], team: false, chosen: false }; }
 let draft: Draft = (() => {
-  try { const d = { ...emptyDraft(), ...JSON.parse(localStorage.getItem('dawnrun.draft') ?? '{}') } as Draft; if (d.roles.length) d.team = true; return d; } catch { return emptyDraft(); }
+  try { const d = { ...emptyDraft(), ...JSON.parse(localStorage.getItem('dawnrun.draft') ?? '{}') } as Draft; if (d.roles.length) d.team = true; if (d.team) d.chosen = true; return d; } catch { return emptyDraft(); }
 })();
 let composerOpen = false;
 function keepDraft() { try { localStorage.setItem('dawnrun.draft', JSON.stringify(draft)); } catch { /* private mode */ } }
@@ -1341,17 +1342,8 @@ function dropZone(text: string, onPick: () => void) {
 }
 
 /** "＋ İş oluştur": write a job in the window — prompt, dictation, attachments, agent, team, folder. */
-/** A new job starts on an agent that can run: if the drafted one can't (missing, signed out, no plan, off)
- *  and the other one can, switch to it. */
-function preferReadyAgent() {
-  if (draft.team) return;
-  const usable = (a: Agent) => { const st = agentState(a); return st === 'ready' || st === 'found'; };
-  const other: Agent = draft.agent === 'claude' ? 'codex' : 'claude';
-  if (agentStatus && !usable(draft.agent) && usable(other)) { draft.agent = other; draft.model = null; draft.effort = null; keepDraft(); }
-}
 function openComposer() {
   composerOpen = true; drawerId = null;
-  preferReadyAgent();
   const d = $('drawer');
   const keepScroll = d.querySelector('.body')?.scrollTop ?? 0;
   d.replaceChildren();
@@ -1437,16 +1429,16 @@ function openComposer() {
   const list = models?.[draft.agent] ?? [];
   body.append(optionRow(t('agent.cap'), draft.team ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
-      o.append(agentOpt(a, !draft.team && draft.agent === a, () => {
-        if (!draft.team && draft.agent === a) return;
+      o.append(agentOpt(a, draft.chosen && !draft.team && draft.agent === a, () => {
+        if (draft.chosen && !draft.team && draft.agent === a) return;
         if (draft.agent !== a) { draft.model = null; draft.effort = null; }
-        draft.agent = a; draft.team = false; keepDraft(); openComposer();
+        draft.agent = a; draft.team = false; draft.chosen = true; keepDraft(); openComposer();
       }));
     }
-    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
+    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; draft.chosen = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
     team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
     o.append(team);
-    if (draft.team) return;
+    if (draft.team || !draft.chosen) return;
     const model = modelSelect(draft.agent, draft.model, (m) => {
       draft.model = m; const info = list.find((x) => x.id === m); if (draft.effort && !info?.efforts.includes(draft.effort)) draft.effort = null; keepDraft(); openComposer();
     });
@@ -1491,6 +1483,7 @@ function openComposer() {
   const add = el('button', 'primary', t('composer.addToQueue'));
   add.onclick = async () => {
     if (!draft.prompt.trim()) { toast(t('composer.writePrompt')); ta.focus(); return; }
+    if (!draft.chosen) { toast(t('composer.pickAgent')); return; }
     if (snap?.demo) { toast(t('demo.noCreate')); return; }
     add.disabled = true;
     try {

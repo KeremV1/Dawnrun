@@ -248,6 +248,7 @@ export const en = {
   "agent.team": "Team",
   "agent.teamTip": "Several agents: a lead and roles",
   "composer.writePrompt": "Write the prompt first.",
+  "composer.pickAgent": "Choose Codex, Claude or a team first",
   "composer.teamSaved": "Team saved · the job will be created with this team",
   "folder.cap": "WORKING FOLDER",
   "folder.chosen": "The folder you chose",

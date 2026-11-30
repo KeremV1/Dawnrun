@@ -269,6 +269,7 @@ const ru: Locale = {
   "agent.team": "Команда",
   "agent.teamTip": "Несколько агентов: ведущий и роли",
   "composer.writePrompt": "Сначала напишите промпт.",
+  "composer.pickAgent": "Сначала выберите Codex, Claude или команду",
   "composer.teamSaved": "Команда сохранена · задача будет создана с этой командой",
   "folder.cap": "РАБОЧАЯ ПАПКА",
   "folder.chosen": "Выбранная вами папка",

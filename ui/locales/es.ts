@@ -249,6 +249,7 @@ const es: Locale = {
   "agent.team": "Equipo",
   "agent.teamTip": "Varios agentes: un líder y roles",
   "composer.writePrompt": "Primero escribe el prompt.",
+  "composer.pickAgent": "Elige primero Codex, Claude o un equipo",
   "composer.teamSaved": "Equipo guardado · la tarea se creará con este equipo",
   "folder.cap": "CARPETA DE TRABAJO",
   "folder.chosen": "La carpeta que elegiste",

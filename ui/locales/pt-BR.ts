@@ -249,6 +249,7 @@ const ptBR: Locale = {
   "agent.team": "Equipe",
   "agent.teamTip": "Vários agentes: um líder e funções",
   "composer.writePrompt": "Escreva o prompt primeiro.",
+  "composer.pickAgent": "Escolha primeiro Codex, Claude ou uma equipe",
   "composer.teamSaved": "Equipe salva · a tarefa será criada com esta equipe",
   "folder.cap": "PASTA DE TRABALHO",
   "folder.chosen": "A pasta que você escolheu",

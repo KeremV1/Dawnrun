@@ -249,6 +249,7 @@ const tr: Messages = {
   "agent.team": "Ekip",
   "agent.teamTip": "Birden çok ajan: bir yönetici ve roller",
   "composer.writePrompt": "Önce promptu yaz.",
+  "composer.pickAgent": "Önce Codex, Claude ya da ekip seçin",
   "composer.teamSaved": "Ekip kaydedildi · iş bu ekiple oluşturulacak",
   "folder.cap": "ÇALIŞMA KLASÖRÜ",
   "folder.chosen": "Seçtiğin klasör",

@@ -249,6 +249,7 @@ const de: Locale = {
   "agent.team": "Team",
   "agent.teamTip": "Mehrere Agenten: ein Lead und Rollen",
   "composer.writePrompt": "Schreibe zuerst den Prompt.",
+  "composer.pickAgent": "Wähle zuerst Codex, Claude oder ein Team",
   "composer.teamSaved": "Team gespeichert · der Job wird mit diesem Team erstellt",
   "folder.cap": "ARBEITSORDNER",
   "folder.chosen": "Der gewählte Ordner",
