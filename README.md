@@ -50,7 +50,7 @@ Get the latest version from **[Releases](https://github.com/KeremV1/Dawnrun/rele
 | System | Package |
 | --- | --- |
 | Windows 10/11 (x64) | Windows installer (primary platform, tested) |
-| macOS | `.dmg` (built by CI, less tested) |
+| macOS 12 (Monterey) or later, Apple silicon or Intel | `.dmg` (less tested) |
 | Linux | AppImage / `.deb` (built by CI, less tested) |
 
 Node.js is **not** needed to run Dawnrun.

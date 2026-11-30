@@ -21,6 +21,8 @@ All notable changes to Dawnrun are listed here. The format follows
 - The queue folders have English names (`Waiting`, `Running`, `Done`, `Logs`, `Projects`), and so
   do the files inside. Queues from 0.3 are moved over automatically on first start.
 - The handover note of a switched lead is `.dawnrun/handover.md`.
+- The macOS app is built without the Hardened Runtime (it is ad-hoc signed, not notarized), and
+  the release checks that both macOS builds start on macOS 12 (Monterey).
 
 ## [0.3.0]
 

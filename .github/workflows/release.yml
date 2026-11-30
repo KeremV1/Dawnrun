@@ -87,7 +87,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Ad-hoc signature: Apple silicon refuses to run a completely unsigned app.
+          # Ad-hoc signature: Apple silicon refuses to run a completely unsigned app. The Hardened
+          # Runtime is off (tauri.macos.conf.json): without notarization it adds nothing.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         with:
           releaseId: ${{ needs.draft.outputs.release_id }}
@@ -96,3 +97,24 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+      - name: Check the macOS bundle
+        # The oldest macOS we test on is 12 (Monterey, Intel); the bundle must be signed, without the
+        # Hardened Runtime, and its binary must not ask for a newer macOS.
+        if: runner.os == 'macOS'
+        run: |
+          app="target/${{ matrix.target }}/release/bundle/macos/Dawnrun.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | tee signature.txt
+          if grep -Eq 'flags=.*runtime' signature.txt; then
+            echo "the Hardened Runtime is on" >&2
+            exit 1
+          fi
+          for bin in "$app"/Contents/MacOS/*; do
+            lipo -archs "$bin"
+            minos=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit} /LC_VERSION_MIN_MACOSX/{v=1} v && $1=="version"{print $2; exit}')
+            echo "$bin needs macOS ${minos}"
+            if [ "$(printf '%s\n' "$minos" 12.0 | sort -V | tail -1)" != "12.0" ]; then
+              echo "$bin needs macOS ${minos}, newer than 12" >&2
+              exit 1
+            fi
+          done
