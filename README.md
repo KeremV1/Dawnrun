@@ -66,7 +66,11 @@ You need at least one of these installed and signed in:
 
 Dawnrun looks for the agents automatically: terminal installs (on your `PATH`, or the native installer), the Codex app, the Claude desktop app, and the Codex and Claude Code extensions in VS Code, VS Code Insiders, Cursor, Windsurf and VSCodium. When several copies exist it uses the newest. If yours is somewhere else, set the path by hand in Settings → Agents.
 
-It uses the login you already have. Signing in once, in the terminal, in the editor extension or in the app, is enough, because they share the same login. Settings shows what was found, its version and whether you are signed in, using free checks that never send a prompt.
+It uses the login you already have. Signing in once, in the terminal, in the editor extension or in the app, is enough, because they share the same login. Settings shows what was found, its version, whether you are signed in and your plan, using free checks that never send a prompt. Codex works on every ChatGPT plan, Free included; Claude Code needs a Pro or Max plan (or API billing), and without one Dawnrun keeps Claude jobs waiting and says why.
+
+<p align="center">
+  <img src="docs/media/agents.png" alt="Settings: each agent with its status, version, plan and path" width="80%">
+</p>
 
 You also need **Git** if you want [version snapshots](#version-snapshots).
 
