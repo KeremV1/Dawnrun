@@ -3,7 +3,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getVersion } from '@tauri-apps/api/app';
 import { open } from '@tauri-apps/plugin-dialog';
+import { check, type Update } from '@tauri-apps/plugin-updater';
+import { relaunch } from '@tauri-apps/plugin-process';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import logoUrl from '../assets/dawnrun-256.png';
 import { t, tp, setLang, lang, locale, resolveLang, LANGS, LANGUAGE_NAMES, type Lang, type MessageKey } from './i18n';
@@ -1617,10 +1620,82 @@ async function startQueue(parallel: number, agent: Agent | null, ids: string[]) 
   } catch (e) { toast(String(e)); }
 }
 
+// ---------------------------------------------------------------- updates
+/** The update found by the last check (null: none, or not checked yet). */
+let pendingUpdate: Update | null = null;
+let appVersion = '';
+let updateBusy = false;   // a check or an install is running
+let updateMsg = '';       // result line of "Check now" in Settings
+let redrawSettings: (() => void) | null = null;
+const megabytes = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function showUpdatePill() {
+  const b = $('update-pill');
+  b.hidden = !pendingUpdate;
+  if (pendingUpdate) { b.textContent = t('update.pill', { version: pendingUpdate.version }); b.title = t('update.pill.tip'); }
+}
+/** Asks the release feed for a newer version; the pill appears when there is one. Throws when the feed cannot be read. */
+async function checkForUpdate(): Promise<Update | null> {
+  pendingUpdate = await check();
+  showUpdatePill();
+  return pendingUpdate;
+}
+/** The engine (`--run-queue`) is a separate process of the same exe, so the window can restart; the installer may still stop it. */
+function showUpdate() {
+  const u = pendingUpdate; if (!u) return;
+  const notes = el('div', 'update-notes', (u.body ?? '').trim() || t('update.noNotes'));
+  const body: Node[] = [el('div', 'update-head', t('update.notes')), notes];
+  if (snap?.running) body.push(el('div', 'note update-warn', t('update.runningWarn')));
+  const progress = el('div', 'update-progress'); progress.hidden = true;
+  const bar = el('div', 'bar'); const fill = el('i'); fill.style.width = '0%'; bar.append(fill);
+  const label = el('div', 'muted small', ''); progress.append(bar, label); body.push(progress);
+  const go = el('button', 'primary', t('update.install'));
+  const box = openDialog(t('update.title', { version: u.version }), t('update.sub', { current: appVersion || u.currentVersion }), body, [go]);
+  const later = box.querySelector<HTMLButtonElement>('.actions button');
+  if (later) later.textContent = t('update.later');
+  go.onclick = async () => {
+    if (updateBusy) return;
+    updateBusy = true; go.disabled = true; if (later) later.disabled = true;
+    progress.hidden = false; label.textContent = t('update.downloading');
+    let total = 0, done = 0;
+    try {
+      await u.downloadAndInstall((ev) => {
+        if (ev.event === 'Started') total = ev.data.contentLength ?? 0;
+        else if (ev.event === 'Progress') {
+          done += ev.data.chunkLength;
+          if (total) { fill.style.width = `${Math.min(100, (done / total) * 100)}%`; label.textContent = t('update.downloadingOf', { done: megabytes(done), total: megabytes(total) }); }
+          else label.textContent = t('update.downloadingDone', { done: megabytes(done) });
+        } else { fill.style.width = '100%'; label.textContent = t('update.installing'); }
+      });
+      label.textContent = t('update.restarting');
+      await relaunch();
+    } catch (e) {
+      updateBusy = false; go.disabled = false; if (later) later.disabled = false; fill.style.width = '0%';
+      label.textContent = t('update.failed', { error: errText(e) });
+    }
+  };
+}
+/** Settings, General, "Check now": the result goes on the line under the version. */
+async function checkNow() {
+  if (updateBusy) return;
+  updateBusy = true; updateMsg = t('settings.update.checking'); redrawSettings?.();
+  try {
+    const u = await checkForUpdate();
+    updateMsg = u ? t('settings.update.available', { version: u.version }) : t('settings.update.upToDate');
+  } catch (e) { updateMsg = t('settings.update.error', { error: errText(e) }); }
+  updateBusy = false; redrawSettings?.();
+}
+/** Once, a few seconds after start: silent when offline or when there is no release yet. */
+function scheduleUpdateCheck() {
+  if (import.meta.env.DEV || snap?.demo || !settings.general.autoUpdate) return;
+  window.setTimeout(() => { if (!updateBusy) void checkForUpdate().catch(() => { /* offline, or no release yet */ }); }, 5000);
+}
+
 // ---------------------------------------------------------------- settings
 interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
 interface Settings {
-  general: { parallel: number; keepAwake: boolean };
+  general: { parallel: number; keepAwake: boolean; autoUpdate: boolean };
   dictation: { model: 'base' | 'small' };
   appearance: { theme: ThemeChoice; language: 'system' | Lang };
   agents: Record<Agent, AgentSettings>;
@@ -1630,7 +1705,7 @@ interface Settings {
 const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
 function defaultSettings(): Settings {
   return {
-    general: { parallel: 1, keepAwake: true },
+    general: { parallel: 1, keepAwake: true, autoUpdate: true },
     dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true) },
@@ -1782,6 +1857,7 @@ function showSettings() {
   const tabs: [string, string][] = [['general', t('settings.tab.general')], ['agents', t('settings.tab.agents')], ['quota', t('settings.tab.quota')], ['team', t('settings.tab.team')], ['look', t('settings.tab.look')]];
   const bar = el('div', 'tabs');
   const pane = el('div', 'set-pane');
+  redrawSettings = () => { if (!$('dialog').hidden && pane.isConnected) draw(); };
   const draw = () => {
     bar.replaceChildren(...tabs.map(([k, label]) => { const b = el('button', settingsTab === k ? 'on' : '', label); b.onclick = () => { settingsTab = k; draw(); }; return b; }));
     pane.replaceChildren();
@@ -1798,6 +1874,16 @@ function showSettings() {
         choice([1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
       r.append(setLine(t('settings.awake.label'), t('settings.awake.desc'),
         toggle(st.general.keepAwake, t('settings.awake.label'), (v) => { st.general.keepAwake = v; draw(); })));
+      r.append(setLine(t('settings.update.label'), t('settings.update.desc'),
+        toggle(st.general.autoUpdate, t('settings.update.label'), (v) => { st.general.autoUpdate = v; draw(); })));
+      const chk = el('button', 'btn-sm', t('settings.update.check')); chk.disabled = updateBusy; chk.onclick = () => void checkNow();
+      const actions = el('span', 'update-actions');
+      if (pendingUpdate) {
+        const openBtn = el('button', 'btn-sm', t('update.pill', { version: pendingUpdate.version })); openBtn.onclick = () => { closeDialog(); showUpdate(); };
+        actions.append(openBtn);
+      }
+      actions.append(chk);
+      r.append(setLine(t('settings.update.version', { v: appVersion || '…' }), updateMsg || t('settings.update.versionDesc'), actions));
       if (dictation.engine === 'whisper') {
         r.append(setLine(t('settings.dictation.label'), t('settings.dictation.desc'),
           choice([['base', t('settings.dictation.base')], ['small', t('settings.dictation.small')]] as ['base' | 'small', string][], st.dictation.model, (v) => { st.dictation.model = v; draw(); })));
@@ -2201,6 +2287,9 @@ async function main() {
   if (!forced) applyTheme(settings.appearance.theme === 'system' ? storedTheme() : settings.appearance.theme);
   await refresh();
   void checkAgents(false).then(maybeShowSetup);
+  $('update-pill').onclick = showUpdate;
+  void getVersion().then((v) => { appVersion = v; }).catch(() => { /* not inside the app */ });
+  scheduleUpdateCheck();
   window.addEventListener('focus', () => { if (agentCheckedAt && Date.now() - agentCheckedAt > 10 * 60 * 1000) void checkAgents(true); });
   const demoOpen = await invoke<{ row: number | null; dialog: string | null } | null>('demo_open');
   if ((demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') && demoOpen.row && snap?.items[demoOpen.row - 1]) {

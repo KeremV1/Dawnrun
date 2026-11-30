@@ -103,11 +103,13 @@ pub struct General {
     /// 1..=5 jobs at the same time.
     pub parallel: usize,
     pub keep_awake: bool,
+    /// Look for a new version when the window starts.
+    pub auto_update: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        General { parallel: 1, keep_awake: true }
+        General { parallel: 1, keep_awake: true, auto_update: true }
     }
 }
 

@@ -114,6 +114,18 @@ fn clamping_and_unknown_enums() {
 }
 
 #[test]
+fn auto_update_defaults_on_and_is_camel_case() {
+    let (_t, qp) = qp();
+    // an older settings file without the key keeps updates on
+    std::fs::create_dir_all(&qp.data).unwrap();
+    std::fs::write(&qp.settings, r#"{"general":{"parallel":2}}"#).unwrap();
+    let s = Settings::load(&qp);
+    assert!(s.general.auto_update);
+    assert_eq!(s.general.parallel, 2);
+    assert_eq!(serde_json::to_value(&s).unwrap()["general"]["autoUpdate"], true);
+}
+
+#[test]
 fn json_shape_is_camel_case() {
     let v = serde_json::to_value(Settings::default()).unwrap();
     assert_eq!(v["defaultEffort"], "medium");

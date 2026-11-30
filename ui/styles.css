@@ -54,6 +54,9 @@ button { font: inherit; color: inherit; }
 .tag { font-size: 12px; font-weight: 600; color: var(--accent-text); background: var(--accent-soft); padding: 2px 8px; border-radius: 10px; }
 .titlebar-right { display: flex; align-items: center; gap: 10px; }
 .pill { display: flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 16px; background: var(--surface-2); color: var(--soft); font-weight: 600; }
+.update-pill { border: 0; cursor: pointer; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
+.update-pill:hover { filter: brightness(1.08); }
+.update-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.running { background: var(--ok-soft); color: var(--ok); }
 .pill.running .pill-dot { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: pulse 2s infinite; }
@@ -537,3 +540,11 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 button.mic.recording, .drawer .mic.recording { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, transparent); background: var(--bad-soft); font-variant-numeric: tabular-nums; }
 .dl-bar { margin: 12px 0 6px; }
 .dl-bar > i { background: var(--accent); }
+
+/* in-app updates */
+.update-head { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.update-notes { max-height: 190px; overflow-y: auto; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-warn { margin-top: 10px; }
+.update-progress { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.update-progress .bar > i { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.update-actions { display: inline-flex; gap: 8px; }

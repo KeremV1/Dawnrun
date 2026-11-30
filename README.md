@@ -55,6 +55,12 @@ Get the latest version from **[Releases](https://github.com/KeremV1/Dawnrun/rele
 
 Node.js is **not** needed to run Dawnrun.
 
+## Updates
+
+Dawnrun checks GitHub Releases when it starts. If there is a newer version, an "Update" button appears in the top bar; it shows the release notes and installs the update, then restarts the app. Update packages are signed and verified before they are installed.
+
+You can turn the check off, or run it by hand, in Settings → General → Updates. On Linux, in-app updates work for the AppImage; the `.deb` is updated by installing the new `.deb`.
+
 ## Requirements
 
 You need at least one of these installed and signed in:

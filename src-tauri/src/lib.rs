@@ -1189,11 +1189,16 @@ pub fn statusline_cli(args: &[String]) -> i32 {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     apply_language(None);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(DictationState::default())
         .manage(AgentStatusCache::default())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    builder
         .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
