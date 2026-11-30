@@ -297,13 +297,20 @@ pub fn serve(ctx: Arc<Context>, input: impl BufRead, output: Arc<Mutex<dyn Write
             "tools/list" => send(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools(&ctx.team)}})),
             "tools/call" => {
                 let (ctx, bg, send) = (ctx.clone(), bg.clone(), send.clone());
-                workers.push(std::thread::spawn(move || {
+                let reply = move || {
                     let (mut text, is_error) = call_tool(&ctx, &bg, &params);
                     if let Some(w) = lead_warning(&ctx) {
                         text.push_str(&w);
                     }
                     send(json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}], "isError": is_error}}));
-                }));
+                };
+                // A background `delegate` only registers the task and returns: do it here, in arrival order, so a
+                // `wait` sent right after it always sees the task. Calls that block run on their own threads.
+                if is_background_delegate(&msg) {
+                    reply();
+                } else {
+                    workers.push(std::thread::spawn(reply));
+                }
             }
             _ => send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {method}")}})),
         }
@@ -423,6 +430,12 @@ fn tools(team: &Team) -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])
+}
+
+fn is_background_delegate(msg: &Value) -> bool {
+    let p = msg.get("params");
+    p.and_then(|p| p.get("name")).and_then(Value::as_str) == Some("delegate")
+        && p.and_then(|p| p.pointer("/arguments/background")).and_then(Value::as_bool) == Some(true)
 }
 
 fn call_tool(ctx: &Arc<Context>, bg: &Arc<Background>, params: &Value) -> (String, bool) {

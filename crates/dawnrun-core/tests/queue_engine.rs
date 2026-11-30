@@ -200,7 +200,9 @@ fn parallel_same_cwd_is_serial() {
     let Some(e) = env() else { return };
     let shared = e.dir.join("shared").to_string_lossy().into_owned();
     e.add("a", "codex", Some(&shared), "slow");
-    e.add("b", "codex", Some(&shared.to_uppercase()), "slow"); // case-insensitive compare on the folder
+    // Windows paths ignore case: the same folder written in capitals still counts as the same folder
+    let other_spelling = if cfg!(windows) { shared.to_uppercase() } else { shared.clone() };
+    e.add("b", "codex", Some(&other_spelling), "slow");
     let mut o = e.opts();
     o.parallel = 2;
     assert_eq!(max_running(&e, o), 1);
