@@ -756,19 +756,22 @@ function modelSelect(agent: Agent, value: string | null, onChange: (m: string | 
   const list = models?.[agent] ?? [];
   const s = el('select', 'role-select'); s.title = t('common.model');
   const fallback = defaultModel(agent);
-  s.append(new Option(fallback ? fallback.name : t('model.defaultOpt'), ''));
-  for (const m of list) s.append(new Option(m.name, m.id));
+  // The default model is listed once, where it belongs; its value '' means "follow the default".
+  const inList = !!fallback && list.some((m) => m.id === fallback.id);
+  if (!inList) s.append(new Option(fallback ? fallback.name : t('model.defaultOpt'), ''));
+  for (const m of list) s.append(new Option(m.name, inList && m.id === fallback!.id ? '' : m.id));
   if (value && !list.some((m) => m.id === value)) s.append(new Option(value, value));
-  s.value = value ?? '';
+  s.value = value && !(inList && value === fallback!.id) ? value : '';
   s.onchange = () => onChange(s.value || null);
   return withDefTag(s);
 }
 function effortSelect(efforts: string[], value: string | null, onChange: (e: string | null) => void) {
   const s = el('select', 'role-select'); s.title = t('common.effort');
-  s.append(new Option(EFFORT_NAME[defaultEffort] ?? defaultEffort, ''));
-  for (const e of efforts) s.append(new Option(EFFORT_NAME[e] ?? e, e));
+  const inList = efforts.includes(defaultEffort);
+  if (!inList) s.append(new Option(EFFORT_NAME[defaultEffort] ?? defaultEffort, ''));
+  for (const e of efforts) s.append(new Option(EFFORT_NAME[e] ?? e, inList && e === defaultEffort ? '' : e));
   if (value && !efforts.includes(value)) s.append(new Option(value, value));
-  s.value = value ?? '';
+  s.value = value && !(inList && value === defaultEffort) ? value : '';
   s.onchange = () => onChange(s.value || null);
   return withDefTag(s);
 }
@@ -1338,8 +1341,17 @@ function dropZone(text: string, onPick: () => void) {
 }
 
 /** "＋ İş oluştur": write a job in the window — prompt, dictation, attachments, agent, team, folder. */
+/** A new job starts on an agent that can run: if the drafted one can't (missing, signed out, no plan, off)
+ *  and the other one can, switch to it. */
+function preferReadyAgent() {
+  if (draft.team) return;
+  const usable = (a: Agent) => { const st = agentState(a); return st === 'ready' || st === 'found'; };
+  const other: Agent = draft.agent === 'claude' ? 'codex' : 'claude';
+  if (agentStatus && !usable(draft.agent) && usable(other)) { draft.agent = other; draft.model = null; draft.effort = null; keepDraft(); }
+}
 function openComposer() {
   composerOpen = true; drawerId = null;
+  preferReadyAgent();
   const d = $('drawer');
   const keepScroll = d.querySelector('.body')?.scrollTop ?? 0;
   d.replaceChildren();
@@ -2033,7 +2045,8 @@ function showSettings() {
         numBox(st.team.fallbackLeadUsed, 50, 99, (v) => (st.team.fallbackLeadUsed = v), !leadOn)));
       const p = group(t('settings.team.plannerCap'));
       p.append(setLine(t('settings.team.switch'), t('settings.team.switchDesc'), numBox(st.planner.switchBelowLeft, 0, 90, (v) => (st.planner.switchBelowLeft = v))));
-      p.append(el('div', 'set-note', t('settings.team.current', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) })));
+      const customPlanner = planner.agent !== 'claude' || planner.model !== null || (planner.effort ?? 'medium') !== 'medium';
+      if (customPlanner) p.append(el('div', 'set-note', t('settings.team.current', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) })));
     } else {
       const r = plain();
       r.append(setLine(t('settings.theme.label'), t('settings.theme.desc'),
