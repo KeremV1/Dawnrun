@@ -1,6 +1,6 @@
 //! Version snapshots of a job's working folder.
 //!
-//! Every working folder gets a private git repository whose git dir is `<cwd>/.dawnrun/surumler`
+//! Every working folder gets a private git repository whose git dir is `<cwd>/.dawnrun/snapshots`
 //! and whose work tree is `<cwd>`. The user's own `.git` is never read or written. A snapshot is
 //! taken before a job starts and after it ends, so a later revision that overwrites files can be
 //! compared with, exported from, or rolled back to an earlier version.
@@ -60,7 +60,13 @@ const NO_GIT: &str = "git is not installed";
 const EXCLUDES: &str = ".dawnrun/\n.git/\nnode_modules/\ntarget/\ndist/\nbuild/\n.next/\n__pycache__/\n*.log\n";
 
 fn git_dir(cwd: &Path) -> PathBuf {
-    cwd.join(".dawnrun").join("surumler")
+    let dir = cwd.join(".dawnrun").join("snapshots");
+    // before 0.4 the repository was `.dawnrun/surumler`
+    let legacy = cwd.join(".dawnrun").join("surumler");
+    if legacy.is_dir() && !dir.exists() {
+        let _ = std::fs::rename(&legacy, &dir);
+    }
+    dir
 }
 
 fn base(cwd: &Path) -> Command {
@@ -261,9 +267,9 @@ pub fn export(cwd: &Path, commit: &str, dest: &Path) -> Result<PathBuf, String> 
 /// from it. Excluded paths (`node_modules`, `.git`, ...) are never touched.
 /// The caller must make sure no job is running in this folder.
 pub fn restore(cwd: &Path, job_id: &str, commit: &str) -> Result<(), String> {
-    git(cwd, &["cat-file", "-e", &format!("{commit}^{{commit}}")], None).map_err(|_| "Sürüm bulunamadı.".to_string())?;
-    if take(cwd, job_id, Kind::BeforeRestore, "geri dönmeden önce")?.is_none() {
-        return Err(NO_GIT.into());
+    git(cwd, &["cat-file", "-e", &format!("{commit}^{{commit}}")], None).map_err(|_| crate::i18n::t("snapshot.not_found"))?;
+    if take(cwd, job_id, Kind::BeforeRestore, &crate::i18n::t("snapshot.before_restore"))?.is_none() {
+        return Err(crate::i18n::t("snapshot.no_git"));
     }
     // Paths in the current state (now HEAD) that the target snapshot does not have.
     let extra = git_text(cwd, &["diff", "--name-status", "--no-renames", "-z", commit, "HEAD", "--"], None)?;

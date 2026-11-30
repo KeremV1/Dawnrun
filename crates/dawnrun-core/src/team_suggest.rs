@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{t, tf};
 use crate::team::Role;
 
 /// The prompt goes along up to this many characters (keeps the cost of a suggestion small).
@@ -111,11 +112,12 @@ RULES\n{LESSONS}\n\n\
 Reply with ONE JSON object and nothing else:\n\
 {{\"lead\": {{\"agent\": \"claude|codex\", \"model\": \"<id>\", \"effort\": \"<effort>\"}},\n \
 \"roles\": [{{\"name\": \"<short role name in the prompt's language>\", \"agent\": \"claude|codex\", \"model\": \"<id>\", \
-\"effort\": \"<effort>\", \"why\": \"<one short line in Turkish>\"}}],\n \"summary\": \"<one or two sentences in Turkish>\"}}\n\
+\"effort\": \"<effort>\", \"why\": \"<one short line in {lang}>\"}}],\n \"summary\": \"<one or two sentences in {lang}>\"}}\n\
 An empty \"roles\" list means the lead should work alone.\n\n\
 ATTACHED FILES: {att}\n\n<<<PROMPT\n{p}\nPROMPT>>>",
         list_text("codex", codex),
         list_text("claude", claude),
+        lang = crate::i18n::language_name(),
     )
 }
 
@@ -142,9 +144,9 @@ fn real_effort(v: Option<&str>, model: Option<&str>, list: &[ModelBrief]) -> Opt
 /// model lists allow: unknown models become the agent's default, efforts a model lacks are dropped.
 pub fn parse(reply: &str, codex: &[ModelBrief], claude: &[ModelBrief]) -> Result<Suggestion, String> {
     let (Some(a), Some(b)) = (reply.find('{'), reply.rfind('}')) else {
-        return Err("yanıtta JSON yok".into());
+        return Err(t("suggest.no_json"));
     };
-    let raw: serde_json::Value = serde_json::from_str(&reply[a..=b]).map_err(|e| format!("JSON okunamadı: {e}"))?;
+    let raw: serde_json::Value = serde_json::from_str(&reply[a..=b]).map_err(|e| tf("suggest.bad_json", &[("error", &e.to_string())]))?;
     let list_of = |agent: &str| if agent == "codex" { codex } else { claude };
     let agent_of = |v: Option<&serde_json::Value>| {
         let a = v.and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
@@ -154,8 +156,8 @@ pub fn parse(reply: &str, codex: &[ModelBrief], claude: &[ModelBrief]) -> Result
         }
     };
     let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-    let lead_v = raw.get("lead").ok_or("öneride yönetici yok")?;
-    let lead_agent = agent_of(lead_v.get("agent")).ok_or("yöneticinin ajanı geçersiz")?;
+    let lead_v = raw.get("lead").ok_or_else(|| t("suggest.no_lead"))?;
+    let lead_agent = agent_of(lead_v.get("agent")).ok_or_else(|| t("suggest.bad_lead_agent"))?;
     let ll = list_of(&lead_agent);
     let lead_model = real_model(s(lead_v, "model").as_deref(), ll);
     let lead = Lead {

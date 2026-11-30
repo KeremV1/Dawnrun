@@ -142,7 +142,7 @@ pub struct LiveStatus {
     pub resets_at: Option<i64>,
 }
 
-/// Usage limits (the JSON shape of `kota-codex.json` / `kota-claude.json`):
+/// Usage limits (the JSON shape of `quota-codex.json` / `quota-claude.json`):
 /// `{"primaryUsed":7,"primaryResetsAt":1795891200,"weeklyUsed":67,"weeklyResetsAt":1795950000,"source":"run","at":"…"}`
 /// (percent used 0–100, unix seconds).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

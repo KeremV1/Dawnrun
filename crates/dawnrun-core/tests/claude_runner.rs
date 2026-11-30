@@ -392,6 +392,7 @@ fn statusline_reads_both_windows() {
     assert_eq!(l.weekly_used, Some(41.2));
     assert_eq!(l.weekly_resets_at, Some(1738857600));
     assert_eq!(l.source, "statusline");
+    dawnrun_core::i18n::set("tr");
     assert_eq!(claude::statusline_text(&v, Some(&l)), "Opus 5.5 · Dawnrun · 5 sa %24 dolu · hafta %41 dolu");
 }
 

@@ -1,6 +1,6 @@
-//! Queue folder layout. Folder names are Turkish (the interface language today).
+//! Queue folder layout (English names; layouts from before 0.4 are moved over by `migrate`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuePaths {
@@ -27,32 +27,33 @@ pub struct QueuePaths {
 impl QueuePaths {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root: PathBuf = root.into();
-        let log = root.join("4 - KAYITLAR");
-        let data = log.join(".veri");
+        let log = root.join("Logs");
+        let data = log.join(".data");
         QueuePaths {
-            wait: root.join("1 - BEKLEYEN"),
-            run: root.join("2 - DEVAM EDİYOR"),
-            done: root.join("3 - BİTTİ"),
-            work: root.join("Projeler"),
-            live: data.join("canli"),
-            status: root.join("DURUM.md"),
-            manifest: data.join("sira.json"),
-            models: data.join("modeller.json"),
-            board: data.join("İLERLEME.json"),
-            live_quota: data.join("kota-canli.json"),
-            claude_limits: data.join("kota-claude.json"),
-            settings: data.join("ayarlar.json"),
-            lock: data.join("calisiyor"),
-            stop_after: data.join("DURDUR-SONRA"),
-            stop_now: data.join("DURDUR-HEMEN"),
+            wait: root.join("Waiting"),
+            run: root.join("Running"),
+            done: root.join("Done"),
+            work: root.join("Projects"),
+            live: data.join("live"),
+            status: root.join("STATUS.md"),
+            manifest: data.join("queue.json"),
+            models: data.join("models.json"),
+            board: data.join("progress.json"),
+            live_quota: data.join("quota-live.json"),
+            claude_limits: data.join("quota-claude.json"),
+            settings: data.join("settings.json"),
+            lock: data.join("running.lock"),
+            stop_after: data.join("STOP-AFTER"),
+            stop_now: data.join("STOP-NOW"),
             log,
             data,
             root,
         }
     }
 
-    /// Creates the folder layout, hides `.veri` on Windows and removes stray `*.tmp` files in the root.
+    /// Creates the folder layout, hides `.data` on Windows and removes stray `*.tmp` files in the root.
     pub fn init(&self) -> std::io::Result<()> {
+        self.migrate();
         for d in [
             &self.root, &self.wait, &self.run, &self.done, &self.log, &self.data, &self.live,
         ] {
@@ -71,6 +72,80 @@ impl QueuePaths {
             }
         }
         Ok(())
+    }
+}
+
+/// Names used before 0.4 (Turkish), relative to the queue root.
+const LEGACY_ROOT: [(&str, &str); 6] = [
+    ("1 - BEKLEYEN", "Waiting"),
+    ("2 - DEVAM EDİYOR", "Running"),
+    ("3 - BİTTİ", "Done"),
+    ("4 - KAYITLAR", "Logs"),
+    ("Projeler", "Projects"),
+    ("DURUM.md", "STATUS.md"),
+];
+/// … and inside the data folder.
+const LEGACY_DATA: [(&str, &str); 17] = [
+    ("canli", "live"),
+    ("sira.json", "queue.json"),
+    ("sira.lock", "queue.lock"),
+    ("modeller.json", "models.json"),
+    ("modeller-claude.json", "models-claude.json"),
+    ("İLERLEME.json", "progress.json"),
+    ("kota-canli.json", "quota-live.json"),
+    ("kota-claude.json", "quota-claude.json"),
+    ("kota-codex.json", "quota-codex.json"),
+    ("kota-codex-yoklama", "quota-codex-probe"),
+    ("ayarlar.json", "settings.json"),
+    ("ekler", "attachments"),
+    ("yedek", "backup"),
+    ("ekip", "team"),
+    ("ekipler.json", "teams.json"),
+    ("ekip-olaylar.jsonl", "team-events.jsonl"),
+    ("yapistirilan", "pasted"),
+];
+
+fn move_if_new(from: &Path, to: &Path) -> bool {
+    from.exists() && !to.exists() && std::fs::rename(from, to).is_ok()
+}
+
+impl QueuePaths {
+    /// Moves a pre-0.4 layout (Turkish folder and file names) to the English names.
+    /// Each entry moves only when its new name is still free, so running it twice is harmless;
+    /// an entry that is in use stays put and is tried again at the next start.
+    pub fn migrate(&self) {
+        let mut moved_work = false;
+        for (old, new) in LEGACY_ROOT {
+            let done = move_if_new(&self.root.join(old), &self.root.join(new));
+            moved_work |= done && new == "Projects";
+        }
+        move_if_new(&self.log.join(".veri"), &self.data);
+        for (old, new) in LEGACY_DATA {
+            move_if_new(&self.data.join(old), &self.data.join(new));
+        }
+        let team = self.data.join("team");
+        if let Ok(rd) = std::fs::read_dir(&team) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix("-gorevler.json") {
+                    move_if_new(&p, &team.join(format!("{stem}-tasks.json")));
+                } else if p.is_dir() {
+                    move_if_new(&p.join("istek"), &p.join("requests"));
+                    move_if_new(&p.join("sonuc"), &p.join("results"));
+                }
+            }
+        }
+        // Jobs whose folder was made under `Projeler` keep an absolute path to it in the manifest.
+        if moved_work {
+            let esc = |p: &Path| serde_json::to_string(&p.to_string_lossy()).unwrap_or_default().trim_matches('"').to_string();
+            let (from, to) = (esc(&self.root.join("Projeler")), esc(&self.work));
+            if let Ok(text) = std::fs::read_to_string(&self.manifest) {
+                if text.contains(&from) {
+                    let _ = std::fs::write(&self.manifest, text.replace(&from, &to));
+                }
+            }
+        }
     }
 }
 

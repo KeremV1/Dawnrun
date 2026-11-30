@@ -163,8 +163,8 @@ button { font: inherit; color: inherit; }
 .ev:first-child p { font-weight: 600; }
 
 /* bottom bar */
-.bottombar { display: flex; justify-content: space-between; gap: 12px; padding: 12px 22px; background: var(--surface); border-top: 1px solid var(--line); }
-.group { display: flex; align-items: center; gap: 8px; }
+.bottombar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; padding: 12px 22px; background: var(--surface); border-top: 1px solid var(--line); }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bottombar button, .dialog button, .drawer button {
   border: 1px solid var(--line-strong); background: var(--surface); padding: 8px 15px; border-radius: 9px; font-weight: 600; cursor: pointer;
   display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;

@@ -1,4 +1,4 @@
-//! `.veri/ayarlar.json` as typed settings: defaults, merge-on-save, clamping.
+//! `.data/settings.json` as typed settings: defaults, merge-on-save, clamping.
 
 use dawnrun_core::defaults::{self, Settings};
 use dawnrun_core::paths::QueuePaths;
@@ -21,7 +21,7 @@ fn missing_file_gives_todays_defaults() {
     let s = Settings::load(&qp);
     assert_eq!(s.default_effort, "medium");
     assert_eq!((s.general.parallel, s.general.keep_awake), (1, true));
-    assert_eq!((s.appearance.theme.as_str(), s.appearance.language.as_str()), ("system", "tr"));
+    assert_eq!((s.appearance.theme.as_str(), s.appearance.language.as_str()), ("system", "system"));
     for name in ["codex", "claude"] {
         let a = s.agent(name).unwrap();
         assert_eq!((a.min_left_5h, a.stop_left_weekly, a.handover_when_left), (10.0, 5.0, 50.0), "{name}");
@@ -100,7 +100,7 @@ fn clamping_and_unknown_enums() {
     let s = Settings::load(&qp);
     assert_eq!(s.default_effort, "medium");
     assert_eq!(s.general.parallel, 5);
-    assert_eq!((s.appearance.theme.as_str(), s.appearance.language.as_str()), ("system", "tr"));
+    assert_eq!((s.appearance.theme.as_str(), s.appearance.language.as_str()), ("system", "system"));
     let c = s.agent("codex").unwrap();
     assert_eq!((c.min_left_5h, c.stop_left_weekly, c.handover_when_left, c.when_low.as_str()), (90.0, 50.0, 100.0, "wait"));
     assert_eq!((s.team.role_block_used, s.team.fallback_lead_used, s.team.role_fallback.as_str()), (50.0, 100.0, "leadDoesIt"));
@@ -122,4 +122,15 @@ fn json_shape_is_camel_case() {
     assert_eq!(v["agents"]["codex"]["fallbackOrder"], json!([]));
     assert_eq!(v["team"]["roleBlockUsed"], 99.0);
     assert_eq!(v["planner"]["switchBelowLeft"], 25.0);
+}
+
+#[test]
+fn language_accepts_system_and_the_seven_codes() {
+    let (_t, qp) = qp();
+    for code in ["system", "en", "tr", "ru", "de", "es", "fr", "pt-BR"] {
+        std::fs::write(&qp.settings, json!({"appearance": {"language": code}}).to_string()).unwrap();
+        assert_eq!(Settings::load(&qp).appearance.language, code);
+    }
+    std::fs::write(&qp.settings, json!({"appearance": {"language": "pt"}}).to_string()).unwrap();
+    assert_eq!(Settings::load(&qp).appearance.language, "system");
 }

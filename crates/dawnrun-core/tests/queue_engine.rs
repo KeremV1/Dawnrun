@@ -37,6 +37,9 @@ fn env() -> Option<Env> {
     if !have_node() {
         return None;
     }
+    // the engine resolves its language from settings/OS: pin it so the asserted log text is Turkish
+    std::env::set_var("DAWNRUN_LANG", "tr");
+    dawnrun_core::i18n::set("tr");
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
     let qp = QueuePaths::new(dir.join("q"));
@@ -257,7 +260,7 @@ fn low_agent_hands_its_waiting_job_to_the_other_agent() {
     assert_eq!((it.agent.as_deref(), it.handed_from.as_deref()), (Some("claude"), Some("codex")));
     assert!(e.records(&e.codex_rec).iter().all(|r| r["method"] != "turn/start"), "codex never ran it");
     assert!(claude_inputs(&e).iter().any(|t| t.contains("DAWNRUN HANDOVER") && t.contains("Codex")));
-    assert!(e.has_event("Claude'a devredildi"));
+    assert!(e.has_event("Claude ajanına devredildi"));
 }
 
 #[test]
@@ -498,7 +501,7 @@ fn attachments_are_staged_in_the_work_folder_and_images_passed_to_codex() {
     assert!(text.starts_with("DAWNRUN UNATTENDED MODE"));
     assert!(text.contains("Attached files (read them from these paths):"));
     let work = manifest::work_dir(&e.qp, &e.item(&id));
-    let staged = work.join(".dawnrun").join("ekler");
+    let staged = work.join(".dawnrun").join("attachments");
     assert!(staged.join("logo.png").is_file() && staged.join("notes.txt").is_file());
     assert!(work.join(".dawnrun").join(".gitignore").is_file());
     assert!(text.contains(&staged.join("notes.txt").display().to_string()), "{text}");
@@ -531,7 +534,7 @@ fn pdf_prompt_goes_to_the_agent_as_an_attachment() {
     queue::run_engine(&e.qp, e.opts()).unwrap();
     let stdin = e.records(&e.claude_rec)[0]["stdin"].as_str().unwrap().to_string();
     assert!(stdin.contains("The task is written in the attached PDF \"Logo brief.pdf\""), "{stdin}");
-    let staged = manifest::work_dir(&e.qp, &e.item(&id)).join(".dawnrun").join("ekler").join("Logo brief.pdf");
+    let staged = manifest::work_dir(&e.qp, &e.item(&id)).join(".dawnrun").join("attachments").join("Logo brief.pdf");
     assert!(staged.is_file());
     assert!(stdin.contains(&staged.display().to_string()));
 }
@@ -589,14 +592,14 @@ fn team_job_codex_lead_and_no_team_without_mcp() {
 }
 
 fn write_request(e: &Env, job: &str, file: &str, role: &str) {
-    let dir = e.qp.data.join("ekip").join(job).join("istek");
+    let dir = e.qp.data.join("team").join(job).join("requests");
     std::fs::create_dir_all(&dir).unwrap();
     let body = serde_json::json!({ "id": "t1", "role": role, "task": "scenario:happy write docs", "files": [], "fresh": false, "at": "" });
     std::fs::write(dir.join(file), body.to_string()).unwrap();
 }
 
 fn result_text(e: &Env, job: &str) -> Option<String> {
-    let t = std::fs::read_to_string(e.qp.data.join("ekip").join(job).join("sonuc").join("t1.json")).ok()?;
+    let t = std::fs::read_to_string(e.qp.data.join("team").join(job).join("results").join("t1.json")).ok()?;
     serde_json::from_str::<Value>(&t).ok()?["text"].as_str().map(str::to_string)
 }
 
@@ -621,7 +624,7 @@ fn request_claimed_by_a_dead_engine_runs_again() {
     set_team(&e, &id, serde_json::json!([{ "name": "Belgeler", "agent": "claude" }]));
     // the job was mid-run (it has a conversation) when the engine died with t1 claimed and unfinished
     manifest::update(&e.qp, |m| m.items.iter_mut().for_each(|x| x.thread = Some("fake-thread-1".into()))).unwrap();
-    write_request(&e, &id, "t1.json.alindi", "Belgeler");
+    write_request(&e, &id, "t1.json.taken", "Belgeler");
     queue::run_engine(&e.qp, EngineOptions { mcp: Some(mcp_launcher()), ..e.opts() }).unwrap();
     assert_eq!(result_text(&e, &id).as_deref(), Some("All done."));
 }

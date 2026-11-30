@@ -3,9 +3,19 @@
 
 use dawnrun_core::manifest::{Item, State};
 use dawnrun_core::team::{Role, Team, Template};
+use dawnrun_core::i18n::{t, tf};
 use serde_json::json;
 
 use crate::{AgentQuota, EventView, ItemView, Quota, QuotaWindow, Snapshot};
+
+/// A sample text in the current language: Turkish when the language is Turkish, English otherwise.
+fn p(tr: &str, en: &str) -> String {
+    if tr_active() { tr } else { en }.to_string()
+}
+
+fn tr_active() -> bool {
+    dawnrun_core::i18n::current() == "tr"
+}
 
 pub fn enabled() -> bool {
     std::env::var("DAWNRUN_DEMO").map(|v| v == "1").unwrap_or(false)
@@ -30,41 +40,51 @@ pub fn snapshot(dir: &str) -> Snapshot {
     let rows = vec![
         (Item {
             team: Some(Team { roles: vec![
-                Role { name: "Görseller".into(), agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: Some("high".into()) },
-                Role { name: "Arayüz".into(), agent: "claude".into(), model: Some("sonnet".into()), effort: None },
-                Role { name: "Denetim".into(), agent: "codex".into(), model: Some("gpt-6.1-terra".into()), effort: None },
+                Role { name: p("Görseller", "Visuals"), agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: Some("high".into()) },
+                Role { name: p("Arayüz", "Interface"), agent: "claude".into(), model: Some("sonnet".into()), effort: None },
+                Role { name: p("Denetim", "Review"), agent: "codex".into(), model: Some("gpt-6.1-terra".into()), effort: None },
             ] }),
-            ..item("a1c3e5f7", "Giriş sayfasını yeniden tasarla, mobil görünümü düzelt ve tüm bileşenleri yeni tasarım sistemine taşı", "claude", Some("opus"), Some("high"), State::Running, 1) }, Some("↳ Görseller (Codex) başladı: ürün fotoğrafları")),
-        (item("b2d4f6a8", "API testlerini tamamla", "codex", Some("gpt-6.2-sol"), Some("high"), State::Running, 1), Some("$ npm test -- api --runInBand --coverage --reporter=verbose (412 test, 3 dosya kaldı)")),
-        (item("c3e5a7b9", "Logoyu uygulama simgesi yap", "claude", Some("sonnet"), Some("medium"), State::Running, 2), Some("✎ src-tauri/icons/icon.ico")),
+            ..item("a1c3e5f7", &p("Giriş sayfasını yeniden tasarla, mobil görünümü düzelt ve tüm bileşenleri yeni tasarım sistemine taşı", "Redesign the landing page, fix the mobile layout and move every component to the new design system"), "claude", Some("opus"), Some("high"), State::Running, 1) }, Some(p("↳ Görseller (Codex) başladı: ürün fotoğrafları", "↳ Visuals (Codex) started: product photos"))),
+        (item("b2d4f6a8", &p("API testlerini tamamla", "Finish the API tests"), "codex", Some("gpt-6.2-sol"), Some("high"), State::Running, 1), Some(p("$ npm test -- api --runInBand --coverage --reporter=verbose (412 test, 3 dosya kaldı)", "$ npm test -- api --runInBand --coverage --reporter=verbose (412 tests, 3 files left)"))),
+        (item("c3e5a7b9", &p("Logoyu uygulama simgesi yap", "Turn the logo into the app icon"), "claude", Some("sonnet"), Some("medium"), State::Running, 2), Some("✎ src-tauri/icons/icon.ico".to_string())),
         (Item {
-            attachments: vec!["tasarim-taslagi.png".into(), "renk-paleti.pdf".into()],
+            attachments: vec![p("tasarim-taslagi.png", "design-draft.png"), p("renk-paleti.pdf", "color-palette.pdf")],
             team: Some(Team { roles: vec![
-                Role { name: "Arayüz".into(), agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) },
-                Role { name: "Testler".into(), agent: "codex".into(), model: Some("gpt-6-luna".into()), effort: None },
+                Role { name: p("Arayüz", "Interface"), agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) },
+                Role { name: p("Testler", "Tests"), agent: "codex".into(), model: Some("gpt-6-luna".into()), effort: None },
             ] }),
-            ..item("d4f6b8c0", "Hesap makinesi uygulaması", "codex", None, None, State::Waiting, 0) }, None),
-        (Item { handed_from: Some("codex".into()), ..item("e5a7c9d1", "README'yi İngilizceye çevir", "claude", Some("claude-haiku-5-5-20261101-experimental-preview"), Some("low"), State::Waiting, 0) }, None),
-        (Item { result: Some("3 kez denendi: migration testi geçmedi; users tablosundaki last_login sütunu eski kayıtlarda boş kaldı ve geri alma adımı hata verdi".into()), thread: Some("019ac1d2-demo".into()), ..item("f6b8d0e2", "Veritabanı göçünü yaz", "codex", Some("gpt-6.2-astra"), Some("xhigh"), State::Failed, 3) }, None),
+            ..item("d4f6b8c0", &p("Hesap makinesi uygulaması", "Calculator app"), "codex", None, None, State::Waiting, 0) }, None),
+        (Item { handed_from: Some("codex".into()), ..item("e5a7c9d1", &p("README'yi İngilizceye çevir", "Translate the README to English"), "claude", Some("haiku"), Some("low"), State::Waiting, 0) }, None),
+        (Item { result: Some(p("3 kez denendi: migration testi geçmedi; users tablosundaki last_login sütunu eski kayıtlarda boş kaldı ve geri alma adımı hata verdi", "Failed after 3 attempts: the migration test did not pass; the users.last_login column stayed empty for old rows and the rollback step failed")), thread: Some("019ac1d2-demo".into()), ..item("f6b8d0e2", &p("Veritabanı göçünü yaz", "Write the database migration"), "codex", Some("gpt-6.2-astra"), Some("xhigh"), State::Failed, 3) }, None),
     ];
     let items = rows
         .into_iter()
         .map(|(item, activity)| ItemView {
             agent_effective: item.agent.clone().unwrap_or_else(|| "codex".into()),
             // a neutral path in screenshots, not the real user folder
-            work_dir: format!(r"C:\Users\you\Dawnrun\Projeler\{}", item.title),
-            activity: activity.map(Into::into),
+            work_dir: format!(r"C:\Users\you\Dawnrun\Projects\{}", item.title),
+            activity,
             // the running team job has handed out 6 tasks, 3 are done
             tasks: (item.team.is_some() && item.state == State::Running).then_some(dawnrun_core::team::TaskCounts { started: 6, done: 3, failed: 0 }),
             item,
         })
         .collect();
-    let ev = |time: &str, text: &str, agent: Option<&str>| EventView { time: time.into(), text: text.into(), agent: agent.map(Into::into) };
+    let ev = |time: &str, text: String, agent: Option<&str>| EventView { time: time.into(), text, agent: agent.map(Into::into) };
+    let (t_login, t_api, t_logo, t_db) = (
+        p("Giriş sayfasını yeniden tasarla", "Redesign the landing page"),
+        p("API testlerini tamamla", "Finish the API tests"),
+        p("Logoyu uygulama simgesi yap", "Turn the logo into the app icon"),
+        p("Veritabanı göçünü yaz", "Write the database migration"),
+    );
+    let started = |title: &str, resumed: bool, model: &str, effort: &str, extra: &str| {
+        let verb = t(if resumed { "queue.verb_resumed" } else { "queue.verb_started" });
+        tf("queue.job_started", &[("title", title), ("verb", &verb), ("model", model), ("effort", effort), ("extra", extra)])
+    };
     Snapshot {
         dir: dir.into(),
         demo: true,
         running: true,
-        note: Some("⏳ Claude kota beklemesi · 06:10'da sürecek".into()),
+        note: Some(tf("queue.note_quota_wait", &[("agent", "Claude"), ("time", "06:10")])),
         items,
         quota: Quota {
             codex: Some(AgentQuota {
@@ -79,13 +99,13 @@ pub fn snapshot(dir: &str) -> Snapshot {
             }),
         },
         events: vec![
-            ev("03:30", "🌙 Sıra başladı · paralel 2", None),
-            ev("03:30", "▶ \"Giriş sayfasını yeniden tasarla\" başladı · opus · high", Some("claude")),
-            ev("05:02", "✅ \"Giriş sayfasını yeniden tasarla\" bitti → 3 - BİTTİ", Some("claude")),
-            ev("05:41", "⏳ \"Logoyu uygulama simgesi yap\" kota sınırına takıldı — 06:10'da sürecek", Some("claude")),
-            ev("06:08", "❌ \"Veritabanı göçünü yaz\" 3 kez denendi, olmadı", Some("codex")),
-            ev("06:09", "▶ \"API testlerini tamamla\" başladı · gpt-6.2-sol · high", Some("codex")),
-            ev("06:12", "▶ \"Logoyu uygulama simgesi yap\" sürüyor (aynı sohbet) · sonnet · medium · 2. deneme", Some("claude")),
+            ev("03:30", tf("queue.started_parallel", &[("n", "2")]), None),
+            ev("03:30", started(&t_login, false, "opus", "high", ""), Some("claude")),
+            ev("05:02", tf("queue.job_done", &[("title", &t_login)]), Some("claude")),
+            ev("05:41", tf("queue.job_quota", &[("title", &t_logo)]), Some("claude")),
+            ev("06:08", tf("queue.job_failed", &[("title", &t_db), ("n", "3"), ("detail", &p("migration testi geçmedi", "the migration test did not pass"))]), Some("codex")),
+            ev("06:09", started(&t_api, false, "gpt-6.2-sol", "high", ""), Some("codex")),
+            ev("06:12", started(&t_logo, true, "sonnet", "medium", &tf("queue.attempt", &[("n", "2")])), Some("claude")),
         ],
     }
 }
@@ -93,9 +113,12 @@ pub fn snapshot(dir: &str) -> Snapshot {
 /// Sample prompt for the panel's preview.
 pub fn prompt(id: &str) -> String {
     match id {
-        "d4f6b8c0" => "# Hesap makinesi uygulaması\n\nTarayıcıda çalışan küçük bir hesap makinesi yaz.\n\n## İstenenler\n- Dört işlem, yüzde ve geri alma\n- Klavye ile kullanım (Enter = eşittir, Esc = temizle)\n- Açık ve koyu tema\n\n## Bitti sayılması için\n1. `npm test` geçsin.\n2. README'de nasıl çalıştırılacağı yazsın.\n\nSoru sorma; emin olmadığın yerde makul bir varsayım yap ve README'ye not düş.".into(),
-        "f6b8d0e2" => "# Veritabanı göçünü yaz\n\n`users` tablosuna `last_login` sütunu ekleyen bir göç yaz ve eski kayıtları `created_at` ile doldur.\n\n- Göç geri alınabilir olsun.\n- `cargo test -p db` geçsin.".into(),
-        _ => "# Örnek iş\n\nBu, örnek veri kipindeki bir prompt'tur.".into(),
+        "d4f6b8c0" if tr_active() => "# Hesap makinesi uygulaması\n\nTarayıcıda çalışan küçük bir hesap makinesi yaz.\n\n## İstenenler\n- Dört işlem, yüzde ve geri alma\n- Klavye ile kullanım (Enter = eşittir, Esc = temizle)\n- Açık ve koyu tema\n\n## Bitti sayılması için\n1. `npm test` geçsin.\n2. README'de nasıl çalıştırılacağı yazsın.\n\nSoru sorma; emin olmadığın yerde makul bir varsayım yap ve README'ye not düş.".into(),
+        "f6b8d0e2" if tr_active() => "# Veritabanı göçünü yaz\n\n`users` tablosuna `last_login` sütunu ekleyen bir göç yaz ve eski kayıtları `created_at` ile doldur.\n\n- Göç geri alınabilir olsun.\n- `cargo test -p db` geçsin.".into(),
+        "d4f6b8c0" => "# Calculator app\n\nWrite a small calculator that runs in the browser.\n\n## Requirements\n- Four operations, percent and undo\n- Keyboard use (Enter = equals, Esc = clear)\n- Light and dark theme\n\n## Done when\n1. `npm test` passes.\n2. The README says how to run it.\n\nDo not ask questions; where unsure, make a reasonable assumption and note it in the README.".into(),
+        "f6b8d0e2" => "# Write the database migration\n\nWrite a migration that adds a `last_login` column to the `users` table and fills old rows from `created_at`.\n\n- The migration must be reversible.\n- `cargo test -p db` must pass.".into(),
+        _ if tr_active() => "# Örnek iş\n\nBu, örnek veri kipindeki bir prompt'tur.".into(),
+        _ => "# Sample job\n\nThis is a prompt in demo mode.".into(),
     }
 }
 
@@ -123,14 +146,14 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
         ok: true,
     };
     let runs = vec![
-        run(None, "claude", "opus", 0, 58, (170_000, 10_192_000, 78_000), 0, "Site hazır; derleme ve testler geçti."),
-        run(Some("Arayüz"), "claude", "sonnet", 4, 11, (90_000, 4_100_000, 40_000), 0, "Tasarım sistemi ve 7 sayfa iskeleti hazır."),
-        run(Some("Sepet ve sipariş"), "codex", "gpt-6.2-sol", 3, 5, (60_000, 900_000, 12_000), 0, "Sepet, sipariş ve 63 test."),
-        run(Some("Ürün görselleri 1"), "codex", "gpt-6.2-sol", 4, 7, (40_000, 700_000, 8_000), 21, "20 şerbetli ürün fotoğrafı."),
+        run(None, "claude", "opus", 0, 58, (170_000, 10_192_000, 78_000), 0, &p("Site hazır; derleme ve testler geçti.", "Site ready; build and tests pass.")),
+        run(Some(&p("Arayüz", "Interface")), "claude", "sonnet", 4, 11, (90_000, 4_100_000, 40_000), 0, &p("Tasarım sistemi ve 7 sayfa iskeleti hazır.", "Design system and 7 page skeletons ready.")),
+        run(Some(&p("Sepet ve sipariş", "Cart and orders")), "codex", "gpt-6.2-sol", 3, 5, (60_000, 900_000, 12_000), 0, &p("Sepet, sipariş ve 63 test.", "Cart, orders and 63 tests.")),
+        run(Some(&p("Ürün görselleri 1", "Product images 1")), "codex", "gpt-6.2-sol", 4, 7, (40_000, 700_000, 8_000), 21, &p("20 şerbetli ürün fotoğrafı.", "20 syrup-pastry product photos.")),
     ];
     JobReport {
         id: id.into(),
-        title: "Pastane sitesi".into(),
+        title: p("Pastane sitesi", "Bakery website"),
         wall_secs: Some(58 * 60),
         idle_secs: 0,
         work_secs: runs.iter().map(|r| r.secs).sum(),
@@ -147,20 +170,20 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
 pub fn templates() -> Vec<Template> {
     let r = |name: &str, agent: &str, model: Option<&str>| Role { name: name.into(), agent: agent.into(), model: model.map(Into::into), effort: None };
     vec![
-        Template { name: "Web ekibi".into(), roles: vec![r("Tasarım", "codex", Some("gpt-6.2-sol")), r("Testler", "codex", Some("gpt-6-luna"))] },
-        Template { name: "Belge".into(), roles: vec![r("Belgeler", "claude", Some("haiku"))] },
+        Template { name: p("Web ekibi", "Web team"), roles: vec![r(&p("Tasarım", "Design"), "codex", Some("gpt-6.2-sol")), r(&p("Testler", "Tests"), "codex", Some("gpt-6-luna"))] },
+        Template { name: p("Belge", "Docs"), roles: vec![r(&p("Belgeler", "Documents"), "claude", Some("haiku"))] },
     ]
 }
 
 /// Sample version snapshots of a finished job.
 pub fn snapshots() -> Vec<dawnrun_core::snapshot::Snap> {
-    let snap = |c: &str, p: &str, kind: &str, at: &str, files: u32| dawnrun_core::snapshot::Snap {
+    let snap = |c: &str, par: &str, kind: &str, at: &str, files: u32| dawnrun_core::snapshot::Snap {
         commit: c.into(),
-        parent: p.into(),
+        parent: par.into(),
         job_id: "demo".into(),
         kind: kind.into(),
         at: at.into(),
-        title: "Örnek iş".into(),
+        title: p("Örnek iş", "Sample job"),
         files,
     };
     vec![

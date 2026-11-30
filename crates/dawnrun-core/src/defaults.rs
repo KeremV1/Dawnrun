@@ -1,8 +1,8 @@
 //! What a job or teammate runs on when it does not name a model or an effort.
 //!
 //! - Model: Claude → Opus (the `opus` alias, always its newest); Codex → the newest "sol" model of the
-//!   cached live list (`.veri/modeller.json`, newest first), else Codex's own default.
-//! - Effort: the user's choice in Ayarlar (`.veri/ayarlar.json` → `defaultEffort`), medium when unset;
+//!   cached live list (`.data/models.json`, newest first), else Codex's own default.
+//! - Effort: the user's choice in Ayarlar (`.data/settings.json` → `defaultEffort`), medium when unset;
 //!   Codex's own default is low, which is too little for real work.
 
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,7 @@ pub fn default_effort(qp: &QueuePaths) -> String {
 /// Stores the default effort (other keys in the settings file are kept).
 pub fn set_default_effort(qp: &QueuePaths, effort: &str) -> Result<(), crate::Error> {
     if !EFFORTS.contains(&effort) {
-        return Err(crate::Error::Busy(format!("unknown effort {effort}")));
+        return Err(crate::Error::Busy(crate::i18n::tf("error.unknown_effort", &[("effort", effort)])));
     }
     let mut m = read_settings(qp);
     m.insert("defaultEffort".into(), serde_json::Value::String(effort.into()));
@@ -114,13 +114,13 @@ impl Default for General {
 pub struct Appearance {
     /// "system" | "light" | "dark"
     pub theme: String,
-    /// "tr" | "en"
+    /// "system" | one of [`crate::i18n::LANGS`]
     pub language: String,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Appearance { theme: "system".into(), language: "tr".into() }
+        Appearance { theme: "system".into(), language: "system".into() }
     }
 }
 
@@ -157,7 +157,7 @@ impl Default for PlannerSettings {
     }
 }
 
-/// The whole settings file (`.veri/ayarlar.json`). Every key is optional; missing = today's behaviour.
+/// The whole settings file (`.data/settings.json`). Every key is optional; missing = today's behaviour.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -237,7 +237,7 @@ impl Settings {
         if !["system", "light", "dark"].contains(&self.appearance.theme.as_str()) {
             self.appearance.theme = d.appearance.theme;
         }
-        if !["tr", "en"].contains(&self.appearance.language.as_str()) {
+        if self.appearance.language != "system" && !crate::i18n::LANGS.contains(&self.appearance.language.as_str()) {
             self.appearance.language = d.appearance.language;
         }
         for a in [&mut self.agents.codex, &mut self.agents.claude] {

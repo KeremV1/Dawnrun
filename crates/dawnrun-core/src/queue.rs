@@ -18,6 +18,7 @@ use serde_json::json;
 use crate::attachments;
 use crate::agents::{self, Exit, Launcher, Limits, McpServer, RunResult, RunSpec};
 use crate::defaults::Settings;
+use crate::i18n::{t, tf};
 use crate::keep_awake::KeepAwake;
 use crate::manifest::{self, Item, State};
 use crate::paths::QueuePaths;
@@ -61,13 +62,6 @@ impl Agent {
             "codex" => Some(Agent::Codex),
             "claude" => Some(Agent::Claude),
             _ => None,
-        }
-    }
-    /// "Claude'a", "Codex'e" (Turkish dative, for the handover line).
-    fn dative(self) -> &'static str {
-        match self {
-            Agent::Codex => "Codex'e",
-            Agent::Claude => "Claude'a",
         }
     }
     fn of(item: &Item) -> Agent {
@@ -120,8 +114,8 @@ impl QuotaSource for NoQuota {
     }
 }
 
-/// The real source. Codex: `account/rateLimits/read` (free), cached 30 s, written to `kota-codex.json`.
-/// Claude: `kota-claude.json` when written less than 10 minutes ago (running jobs refresh it),
+/// The real source. Codex: `account/rateLimits/read` (free), cached 30 s, written to `quota-codex.json`.
+/// Claude: `quota-claude.json` when written less than 10 minutes ago (running jobs refresh it),
 /// otherwise one haiku probe (never more than one per 10 minutes).
 pub struct LiveQuota {
     qp: QueuePaths,
@@ -134,12 +128,12 @@ const CLAUDE_FRESH: Duration = Duration::from_secs(600);
 const PROBE_EVERY: Duration = Duration::from_secs(600);
 
 /// Codex limits: the free `account/rateLimits/read`; when that fails, one tiny ephemeral turn on the
-/// newest small ("luna") model, at most every 10 minutes (marker file `kota-codex-yoklama`).
+/// newest small ("luna") model, at most every 10 minutes (marker file `quota-codex-probe`).
 pub fn read_codex_limits(qp: &QueuePaths, launcher: &Launcher) -> Option<Limits> {
     if let Some(l) = agents::codex::read_limits(launcher) {
         return Some(l);
     }
-    let marker = qp.data.join("kota-codex-yoklama");
+    let marker = qp.data.join("quota-codex-probe");
     let recent = std::fs::metadata(&marker).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age < PROBE_EVERY);
     if recent {
         return None;
@@ -177,7 +171,7 @@ impl QuotaSource for LiveQuota {
                 }
                 let l = agents::find_codex().and_then(|p| read_codex_limits(&self.qp, &Launcher::exe(p)));
                 if let Some(l) = &l {
-                    let _ = agents::write_json_atomic(&self.qp.data.join("kota-codex.json"), l);
+                    let _ = agents::write_json_atomic(&self.qp.data.join("quota-codex.json"), l);
                 }
                 self.codex = Some((Instant::now(), l.clone()));
                 l
@@ -343,7 +337,7 @@ const RESUME_TEXT: &str = "Dawnrun: your previous turn on this task was interrup
 
 /// Put before the prompt when a job continues on another agent (its first agent ran low on quota).
 const HANDOVER_TEXT: &str = "DAWNRUN HANDOVER: another agent ({from}) already worked on this job and stopped because its quota ran low. \
-Check the current state of the files first and continue from there; do not redo finished work. If .dawnrun/devir.md exists in \
+Check the current state of the files first and continue from there; do not redo finished work. If .dawnrun/handover.md exists in \
 the working folder, read it first: it says what is done and what is left.\n\n";
 
 /// Efforts both agents take; another effort is dropped when a job moves to the other agent.
@@ -424,8 +418,9 @@ struct Engine<'a> {
 /// Runs the queue until it ends (nothing left to do) or a stop flag is honoured. Blocking.
 pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<EngineSummary> {
     qp.init()?;
+    crate::i18n::set_from_setting(&Settings::load(qp).appearance.language);
     if engine_running(qp) {
-        append_status(qp, "Sıra zaten çalışıyor.");
+        append_status(qp, &t("queue.already_running"));
         return Ok(EngineSummary::default());
     }
     std::fs::write(&qp.lock, std::process::id().to_string())?;
@@ -480,9 +475,10 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
     // A launcher given by the caller counts as resolved; otherwise it is looked up on first use.
     e.resolved = [e.launchers[0].is_some(), e.launchers[1].is_some()];
 
+    crate::i18n::set_from_setting(&e.settings.appearance.language);
     let _awake = opts.keep_awake.then(KeepAwake::start);
     let par = e.parallel;
-    e.log(None, format!("🌙 Sıra başladı{}", if par > 1 { format!(" · paralel {par}") } else { String::new() }));
+    e.log(None, if par > 1 { tf("queue.started_parallel", &[("n", &par.to_string())]) } else { t("queue.started") });
     e.main_loop();
     e.shutdown();
     Ok(e.summary)
@@ -500,14 +496,14 @@ fn hide_dawnrun_folder(cwd: &Path) {
 
 /// Teammate requests claimed by an engine that died never got a result: they run again.
 fn requeue_orphan_requests(qp: &QueuePaths) {
-    let Ok(jobs) = std::fs::read_dir(qp.data.join("ekip")) else { return };
+    let Ok(jobs) = std::fs::read_dir(qp.data.join("team")) else { return };
     for job in jobs.flatten().map(|d| d.path()).filter(|p| p.is_dir()) {
-        let Ok(reqs) = std::fs::read_dir(job.join("istek")) else { continue };
+        let Ok(reqs) = std::fs::read_dir(job.join("requests")) else { continue };
         for r in reqs.flatten().map(|d| d.path()) {
             let name = r.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            let Some(base) = name.strip_suffix(".alindi") else { continue };
-            if !job.join("sonuc").join(base).exists() {
-                let _ = std::fs::rename(&r, job.join("istek").join(base));
+            let Some(base) = name.strip_suffix(".taken") else { continue };
+            if !job.join("results").join(base).exists() {
+                let _ = std::fs::rename(&r, job.join("requests").join(base));
             }
         }
     }
@@ -519,7 +515,7 @@ fn append_status(qp: &QueuePaths, text: &str) {
     let fresh = !qp.status.exists();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&qp.status) {
         if fresh {
-            let _ = f.write_all("\u{FEFF}# Dawnrun — durum\n\n".as_bytes());
+            let _ = f.write_all(format!("\u{FEFF}{}\n\n", t("queue.status_title")).as_bytes());
         }
         let _ = f.write_all(line.as_bytes());
     }
@@ -536,10 +532,10 @@ fn archive_status(qp: &QueuePaths) -> std::io::Result<()> {
     let Some(first) = first else {
         return std::fs::remove_file(&qp.status);
     };
-    let mut dest = qp.log.join(format!("DURUM · {first}.md"));
+    let mut dest = qp.log.join(format!("STATUS · {first}.md"));
     let mut n = 2;
     while dest.exists() {
-        dest = qp.log.join(format!("DURUM · {first} ({n}).md"));
+        dest = qp.log.join(format!("STATUS · {first} ({n}).md"));
         n += 1;
     }
     std::fs::rename(&qp.status, dest)
@@ -630,6 +626,7 @@ impl Engine<'_> {
     fn main_loop(&mut self) {
         loop {
             self.settings = Settings::load(self.qp);
+            crate::i18n::set_from_setting(&self.settings.appearance.language);
             self.members.pump();
             self.pump_team_events();
             self.reap();
@@ -638,12 +635,7 @@ impl Engine<'_> {
             let mut started = false;
             if stop_now || stop_after {
                 if self.active.is_empty() && !self.members.busy() {
-                    let text = if stop_now {
-                        "⏹ \"Hemen durdur\" — sıra durdu."
-                    } else {
-                        "⏹ \"Bitince durdur\" — çalışan işler bitti, sıra durdu."
-                    };
-                    self.log(None, text.into());
+                    self.log(None, t(if stop_now { "queue.stopped_now" } else { "queue.stopped_after" }));
                     self.summary.stopped = true;
                     return;
                 }
@@ -664,9 +656,9 @@ impl Engine<'_> {
                 if remaining.is_empty() && self.active.is_empty() && !self.members.busy() {
                     let failed = m.items.iter().filter(|it| it.state == State::Failed && self.matches(it)).count();
                     let text = if failed > 0 {
-                        format!("✅ Sıra bitti · {failed} iş hatalı (ayrıntı için satıra tıkla)")
+                        tf("queue.finished_failed", &[("n", &failed.to_string())])
                     } else {
-                        "✅ Sıra bitti — bekleyen iş kalmadı.".to_string()
+                        t("queue.finished")
                     };
                     self.log(None, text);
                     return;
@@ -686,16 +678,16 @@ impl Engine<'_> {
 
     fn refresh_note(&mut self, stop_now: bool, stop_after: bool) {
         let note = if stop_now {
-            "Çalışan işler kesiliyor…".to_string()
+            t("queue.note_stopping_now")
         } else if stop_after {
-            "Çalışan işler bitince sıra duracak.".to_string()
+            t("queue.note_stopping_after")
         } else {
             let now = Local::now();
             let parts: Vec<String> = [Agent::Codex, Agent::Claude]
                 .into_iter()
                 .filter_map(|a| {
                     let t = self.wait_until[a.idx()].filter(|t| *t > now)?;
-                    Some(format!("⏳ {} kota beklemesi · {}'da sürecek", a.name(), t.format("%H:%M")))
+                    Some(tf("queue.note_quota_wait", &[("agent", a.name()), ("time", &t.format("%H:%M").to_string())]))
                 })
                 .collect();
             parts.join(" · ")
@@ -720,7 +712,7 @@ impl Engine<'_> {
         }
         let Some(launcher) = self.launcher(a) else {
             self.unavailable[i] = true;
-            self.log(Some(a), format!("❌ {} bulunamadı — {} işleri bekliyor.", a.name(), a.name()));
+            self.log(Some(a), tf("queue.agent_missing", &[("agent", a.name())]));
             return (Gate::Skip, None);
         };
         let same = self.active.iter().filter(|x| x.agent == a).count();
@@ -751,7 +743,7 @@ impl Engine<'_> {
 
     /// Moves a job to agent `to`: its model goes back to that agent's default, the conversation starts fresh
     /// (the prompt says another agent worked on it). Returns the updated job.
-    fn hand_over(&mut self, it: &Item, from: Agent, to: Agent, why: &str) -> Option<Item> {
+    fn hand_over(&mut self, it: &Item, from: Agent, to: Agent, why: String) -> Option<Item> {
         let id = it.id.clone();
         let moved = manifest::update(self.qp, |m| {
             let x = m.items.iter_mut().find(|x| x.id == id)?;
@@ -768,7 +760,7 @@ impl Engine<'_> {
         .ok()
         .flatten();
         if moved.is_some() {
-            self.log(Some(to), format!("↪ \"{}\" · {} {why} → {} devredildi", it.title, from.name(), to.dative()));
+            self.log(Some(to), tf("queue.handover", &[("title", &it.title), ("from", from.name()), ("why", &why), ("to", to.name())]));
         }
         moved
     }
@@ -797,7 +789,7 @@ impl Engine<'_> {
                 };
                 if low {
                     if let (Gate::Go(lb), _) = self.gate(b, now) {
-                        if let Some(moved) = self.hand_over(it, a, b, "kotası azaldı") {
+                        if let Some(moved) = self.hand_over(it, a, b, t("queue.why_low")) {
                             self.noted[b.idx()] = false;
                             self.start_job(&moved, b, lb, cwd, &cwd_key);
                             return true;
@@ -815,13 +807,13 @@ impl Engine<'_> {
                     self.wait_until[i] = Some(t);
                     if !self.noted[i] {
                         self.noted[i] = true;
-                        self.log(Some(a), format!("⏳ {} kota beklemesi — devam {}", a.name(), t.format("%H:%M")));
+                        self.log(Some(a), tf("queue.quota_wait", &[("agent", a.name()), ("time", &t.format("%H:%M").to_string())]));
                     }
                 }
                 Gate::Stop(reset) => {
                     self.stopped_agent[i] = true;
-                    let when = reset.map(|r| format!(" — sıfırlanma {}", r.format("%d.%m %H:%M"))).unwrap_or_default();
-                    self.log(Some(a), format!("⏹ {} haftalık kotası bitmek üzere{when}", a.name()));
+                    let when = reset.map(|r| tf("queue.weekly_reset", &[("time", &r.format("%d.%m %H:%M").to_string())])).unwrap_or_default();
+                    self.log(Some(a), tf("queue.weekly_stop", &[("agent", a.name()), ("when", &when)]));
                 }
                 Gate::Skip => {}
             }
@@ -841,14 +833,14 @@ impl Engine<'_> {
         let meta = match prompt_meta::read(&src) {
             Ok(m) => m,
             Err(e) => {
-                let (id, msg) = (it.id.clone(), format!("❌ prompt okunamadı: {e}"));
+                let (id, msg) = (it.id.clone(), tf("queue.prompt_unreadable", &[("error", &e.to_string())]));
                 let _ = manifest::update(self.qp, |m| {
                     if let Some(x) = m.items.iter_mut().find(|x| x.id == id) {
                         x.state = State::Failed;
                         x.result = Some(msg.clone());
                     }
                 });
-                self.log(Some(a), format!("❌ \"{}\" okunamadı: {e}", it.title));
+                self.log(Some(a), tf("queue.job_unreadable", &[("title", &it.title), ("error", &e.to_string())]));
                 return;
             }
         };
@@ -915,7 +907,7 @@ impl Engine<'_> {
         if it.thread.is_none() && takeover.is_none() {
             // a new conversation: the team's task count and old teammate requests/results start over
             team::reset_task_counts(self.qp, &it.id);
-            let _ = std::fs::remove_dir_all(self.qp.data.join("ekip").join(&it.id));
+            let _ = std::fs::remove_dir_all(self.qp.data.join("team").join(&it.id));
         }
         let (model, effort) = crate::defaults::resolve(self.qp, a == Agent::Claude, it.model.as_deref(), it.effort.as_deref());
         let spec = RunSpec {
@@ -931,7 +923,7 @@ impl Engine<'_> {
             status_file: self.qp.live.join(format!("{}.json", it.id)),
             limits_file: Some(match a {
                 Agent::Claude => self.qp.claude_limits.clone(),
-                Agent::Codex => self.qp.data.join("kota-codex.json"),
+                Agent::Codex => self.qp.data.join("quota-codex.json"),
             }),
             images,
             mcp,
@@ -957,16 +949,16 @@ impl Engine<'_> {
         });
         let handle = handle.ok();
         self.active.push(Active { id: it.id.clone(), agent: a, title: it.title.clone(), cwd: cwd_key.to_string(), rx, handle });
-        let model = model.unwrap_or_else(|| "varsayılan".into());
-        let effort = effort.unwrap_or_else(|| "varsayılan".into());
-        let verb = if it.thread.is_some() { "sürüyor (aynı sohbet)" } else { "başladı" };
-        let retry = if run_no > 1 { format!(" · {run_no}. deneme") } else { String::new() };
+        let model = model.unwrap_or_else(|| t("queue.default"));
+        let effort = effort.unwrap_or_else(|| t("queue.default"));
+        let verb = t(if it.thread.is_some() { "queue.verb_resumed" } else { "queue.verb_started" });
+        let retry = if run_no > 1 { tf("queue.attempt", &[("n", &run_no.to_string())]) } else { String::new() };
         let crew = match it.team.as_ref().map(|t| t.usable().len()).filter(|n| *n > 0) {
-            Some(n) if self.mcp.is_some() => format!(" · ekip: {n} rol"),
-            Some(_) => " · ekip bağlanamadı, tek başına".into(),
+            Some(n) if self.mcp.is_some() => tf("queue.crew_roles", &[("n", &n.to_string())]),
+            Some(_) => t("queue.crew_solo"),
             None => String::new(),
         };
-        self.log(Some(a), format!("▶ \"{}\" {verb} · {model} · {effort}{retry}{crew}", it.title));
+        self.log(Some(a), tf("queue.job_started", &[("title", &it.title), ("verb", &verb), ("model", &model), ("effort", &effort), ("extra", &format!("{retry}{crew}"))]));
     }
 
     // ------------------------------------------------------------ finishing jobs
@@ -1074,10 +1066,10 @@ impl Engine<'_> {
                 let item = manifest::read(self.qp).items.into_iter().find(|x| x.id == job.id);
                 match item {
                     Some(it) if can => {
-                        self.hand_over(&it, job.agent, b, "yönetimi devretti");
+                        self.hand_over(&it, job.agent, b, crate::i18n::t("queue.why_lead"));
                     }
                     _ => {
-                        self.log(a, format!("⏳ \"{t}\" devredilmek istedi ama {} kapalı — kota yenilenince aynı sohbetten sürecek", b.name()));
+                        self.log(a, tf("queue.handoff_blocked", &[("title", t), ("agent", b.name())]));
                         let reset = self.quota.limits(job.agent).and_then(|l| l.primary_resets_at).and_then(from_unix);
                         self.wait_until[job.agent.idx()] = Some(reset.unwrap_or_else(|| Local::now() + chrono::Duration::minutes(15)));
                         self.noted[job.agent.idx()] = true;
@@ -1086,16 +1078,16 @@ impl Engine<'_> {
             }
             Outcome::Done => {
                 self.summary.done += 1;
-                self.log(a, format!("✅ \"{t}\" bitti → 3 - BİTTİ"));
+                self.log(a, tf("queue.job_done", &[("title", t)]));
             }
             Outcome::Blocked => {
                 self.summary.failed += 1;
-                self.log(a, format!("❌ \"{t}\" takıldı: {flat}"));
+                self.log(a, tf("queue.job_blocked", &[("title", t), ("detail", &flat)]));
             }
-            Outcome::Fresh => self.log(a, format!("↻ \"{t}\" sohbeti sürdürülemedi; yeni sohbetle yeniden başlayacak")),
-            Outcome::Stopped => self.log(a, format!("⏹ \"{t}\" durduruldu — sonraki başlatmada aynı sohbetten sürer")),
+            Outcome::Fresh => self.log(a, tf("queue.job_fresh", &[("title", t)])),
+            Outcome::Stopped => self.log(a, tf("queue.job_stopped", &[("title", t)])),
             Outcome::Quota => {
-                self.log(a, format!("⏳ \"{t}\" kota sınırına takıldı — kota yenilenince aynı sohbetten sürecek"));
+                self.log(a, tf("queue.job_quota", &[("title", t)]));
                 let now = Local::now();
                 let grace = chrono::Duration::seconds(GRACE);
                 let reset = res
@@ -1113,9 +1105,9 @@ impl Engine<'_> {
             }
             Outcome::Failed => {
                 self.summary.failed += 1;
-                self.log(a, format!("❌ \"{t}\" {max_fails} kez denendi, olmadı: {flat}"));
+                self.log(a, tf("queue.job_failed", &[("title", t), ("n", &max_fails.to_string()), ("detail", &flat)]));
             }
-            Outcome::Retry => self.log(a, format!("⏸ \"{t}\" yarım kaldı (çıkış {}) — yeniden denenecek", res.exit.code())),
+            Outcome::Retry => self.log(a, tf("queue.job_retry", &[("title", t), ("code", &res.exit.code().to_string())])),
         }
         if finished {
             if let Some(it) = manifest::read(self.qp).items.into_iter().find(|x| x.id == job.id) {
@@ -1143,7 +1135,7 @@ impl Engine<'_> {
         }
         let _ = std::fs::remove_file(&self.qp.lock);
         self.note.clear();
-        self.log(None, "🌙 Sıra kapandı.".into());
+        self.log(None, t("queue.closed"));
         self.write_board(false);
     }
 }

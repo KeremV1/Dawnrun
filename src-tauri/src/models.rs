@@ -1,7 +1,7 @@
 //! Model lists for the job panel — both live, both free (no model turn, no quota):
-//! - Codex: `codex app-server` → `model/list`; cached in `.veri/modeller.json`.
+//! - Codex: `codex app-server` → `model/list`; cached in `.data/models.json`.
 //! - Claude: `claude -p --input-format stream-json` → control request `initialize` → `models`
-//!   (the list the SDK's `supportedModels()` returns); cached in `.veri/modeller-claude.json`.
+//!   (the list the SDK's `supportedModels()` returns); cached in `.data/models-claude.json`.
 //!
 //! New models appear on their own once the CLI knows them.
 

@@ -129,9 +129,9 @@ pub fn statusline_text(input: &Value, limits: Option<&Limits>) -> String {
     if let Some(l) = limits {
         // Used, as Claude Code itself shows it.
         let used = |u: f64| u.clamp(0.0, 100.0).round() as i64;
-        parts.push(format!("5 sa %{} dolu", used(l.primary_used)));
+        parts.push(crate::i18n::tf("statusline.five_hour", &[("n", &used(l.primary_used).to_string())]));
         if let Some(w) = l.weekly_used {
-            parts.push(format!("hafta %{} dolu", used(w)));
+            parts.push(crate::i18n::tf("statusline.weekly", &[("n", &used(w).to_string())]));
         }
     }
     parts.join(" · ")

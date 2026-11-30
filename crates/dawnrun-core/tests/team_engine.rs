@@ -51,6 +51,9 @@ fn env() -> Option<Env> {
     if !have_node() {
         return None;
     }
+    // the engine resolves its language from settings/OS: pin it so the asserted log text is Turkish
+    std::env::set_var("DAWNRUN_LANG", "tr");
+    dawnrun_core::i18n::set("tr");
     let tmp = tempfile::tempdir().unwrap();
     let qp = QueuePaths::new(tmp.path().join("q"));
     qp.init().unwrap();
@@ -202,7 +205,7 @@ fn role_fallback_other_role_runs_the_task_elsewhere() {
     let r = e.session(false, &[call(1, "delegate", json!({"role": "Belgeler", "task": "scenario:happy x"}))]);
     assert!(text(&r[0]).starts_with("(Role Belgeler had no quota; Role Tasarım did this task.)\nAll done."), "{}", text(&r[0]));
     let (events, _) = team::read_events(&e.qp, 0);
-    assert!(events.iter().any(|ev| ev.text == "↪ \"Site\" · Belgeler kotasız, iş Tasarım'ye verildi"), "{events:?}");
+    assert!(events.iter().any(|ev| ev.text == "↪ \"Site\" · Belgeler kotasız, iş Tasarım rolüne verildi"), "{events:?}");
     assert_eq!(team::task_counts(&e.qp, "job1").started, 1);
 }
 
@@ -221,7 +224,7 @@ fn lead_warning_follows_the_handover_point() {
     e.limits(95.0);
     let t = text(&e.session(false, &[call(1, "team", json!({}))])[0]).to_string();
     assert!(t.contains("⚠️ DAWNRUN: your own Claude quota is at 95% (handover point 90%)") && t.contains(&format!("exactly: {HANDOFF_MARK}")), "{t}");
-    assert!(t.contains(".dawnrun/devir.md"));
+    assert!(t.contains(".dawnrun/handover.md"));
     // Below the point: no warning.
     e.limits(80.0);
     assert!(!text(&e.session(false, &[call(1, "team", json!({}))])[0]).contains("DAWNRUN"));
@@ -240,17 +243,17 @@ fn takeover_text_has_devir_and_uncollected_tasks() {
     e.session(true, &[call(1, "delegate", json!({"role": "Belgeler", "task": "a", "background": true}))]);
     e.session(true, &[call(1, "delegate", json!({"role": "Tasarım", "task": "b", "background": true}))]);
     e.session(true, &[call(1, "delegate", json!({"role": "Tasarım", "task": "c", "background": true}))]);
-    let res = e.qp.data.join("ekip").join("job1").join("sonuc");
+    let res = e.qp.data.join("team").join("job1").join("results");
     std::fs::create_dir_all(&res).unwrap();
     std::fs::write(res.join("t2.json"), json!({"id": "t2", "role": "Tasarım", "text": "ok", "is_error": false, "collected": false, "ended": "x"}).to_string()).unwrap();
     std::fs::write(res.join("t3.json"), json!({"id": "t3", "role": "Tasarım", "text": "ok", "is_error": false, "collected": true, "ended": "x"}).to_string()).unwrap();
     std::fs::create_dir_all(e.cwd.join(".dawnrun")).unwrap();
-    std::fs::write(e.cwd.join(".dawnrun").join("devir.md"), "Done: header. Left: footer.").unwrap();
+    std::fs::write(e.cwd.join(".dawnrun").join("handover.md"), "Done: header. Left: footer.").unwrap();
 
     let t = team::takeover_text(&e.qp, "job1", &e.cwd, "Claude");
     assert!(t.starts_with("DAWNRUN TAKEOVER: the previous lead (Claude) handed this job over because its quota ran low."), "{t}");
     assert!(t.contains("t1 (Belgeler) running") && t.contains("t2 (Tasarım) finished, not collected") && !t.contains("t3 ("), "{t}");
     assert!(t.contains("Done: header. Left: footer."));
-    std::fs::remove_file(e.cwd.join(".dawnrun").join("devir.md")).unwrap();
-    assert!(!team::takeover_text(&e.qp, "job1", &e.cwd, "Codex").contains("devir.md ---"));
+    std::fs::remove_file(e.cwd.join(".dawnrun").join("handover.md")).unwrap();
+    assert!(!team::takeover_text(&e.qp, "job1", &e.cwd, "Codex").contains("handover.md ---"));
 }

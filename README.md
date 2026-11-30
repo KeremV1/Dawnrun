@@ -30,18 +30,18 @@ You have a list of things for your coding agent to do. You would rather not past
 
 You add jobs to a queue. A job is a prompt plus optional attachments. Dawnrun runs each one through the agent's **own official command-line tool, signed in with your own subscription**. It does not use API keys and never touches your credentials.
 
-> **Early preview.** Dawnrun works and is used daily, but it is young. The interface is Turkish for now; an English interface is planned. Please [open an issue](https://github.com/KeremV1/Dawnrun/issues) for bugs and ideas.
+> **Early preview.** Dawnrun works and is used daily, but it is young. Please [open an issue](https://github.com/KeremV1/Dawnrun/issues) for bugs and ideas.
 
 ## Highlights
 
-- **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write or dictate them in the window. Attach images, PDFs or any other file.
+- **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write them in the window, or dictate them with your system's voice typing (Windows and macOS). Attach images, PDFs or any other file.
 - **Quota-aware.** Dawnrun reads both agents' 5-hour and weekly limits live, at no cost. When quota runs low it waits, then resumes the **same conversation** after the reset. Optionally it hands waiting jobs to the other agent instead. Thresholds are set per agent in Settings.
 - **Parallel.** Run 1 to 5 jobs at once. Only one job runs per folder at a time, so two agents never edit the same files.
 - **Teams.** A lead agent splits a job across teammates of either agent, in parallel. See [Teams](#teams).
 - **Version snapshots.** Your working folder is snapshotted before and after every job, so you can see what changed, export a version, or roll back. See [Version snapshots](#version-snapshots).
 - **Keeps the computer awake** while the queue runs. The queue keeps going if you close the window.
 - **Run summary per job:** duration, tokens, quota used, and a timeline of the lead and its teammates.
-- **Light and dark themes.**
+- **Seven languages and two themes.** English, Turkish, Russian, German, Spanish, French and Portuguese (Brazil). Language and theme follow your system unless you pick one in Settings.
 
 ## Download
 
@@ -72,15 +72,17 @@ You also need **Git** if you want [version snapshots](#version-snapshots).
 4. When the quota is low, Dawnrun pauses, waits for the reset, and continues the same conversation.
 5. Finished jobs get a run summary and a version snapshot.
 
-The queue lives in `%USERPROFILE%\Dawnrun` by default. Its folders have Turkish names:
+The queue lives in a `Dawnrun` folder in your home folder (`%USERPROFILE%\Dawnrun` on Windows, `~/Dawnrun` elsewhere):
 
 | Folder | Meaning |
 | --- | --- |
-| `1 - BEKLEYEN` | waiting |
-| `2 - DEVAM EDİYOR` | running, or paused mid-job |
-| `3 - BİTTİ` | done |
-| `4 - KAYITLAR` | logs and run reports |
-| `Projeler` | working folders for jobs |
+| `Waiting` | queued jobs |
+| `Running` | running, or paused mid-job |
+| `Done` | finished jobs |
+| `Logs` | logs and run reports |
+| `Projects` | working folders for jobs that have no folder of their own |
+
+Queues created by Dawnrun 0.3 used Turkish folder names; they are renamed automatically on first start.
 
 ## Quota and handover
 
@@ -156,11 +158,10 @@ If the path of your checkout contains an `&`, npm's `.bin` shims break. The npm 
 
 **Where are my conversations?** In each agent's own history, one conversation per job.
 
-**Which languages does the interface support?** Turkish today. English is planned.
+**Which languages does the interface support?** English, Turkish, Russian, German, Spanish, French and Portuguese (Brazil). By default the window follows your system language; you can change it in Settings → Appearance.
 
 ## Roadmap
 
-- [ ] English interface (the window is Turkish today)
 - [ ] Wider testing on macOS and Linux
 - [ ] Signed installers and auto-update
 

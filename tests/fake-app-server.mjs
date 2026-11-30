@@ -64,7 +64,7 @@ function run(scenario) {
     later(660, () => notify('item/completed', { threadId, item: { type: 'agentMessage', text: 'Slow done.' } }));
     later(700, () => notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed', error: null } }));
   } else if (scenario === 'handoff') {
-    later(20, () => notify('item/completed', { threadId, item: { type: 'agentMessage', text: '⇄ HANDOFF\nWrote .dawnrun/devir.md.' } }));
+    later(20, () => notify('item/completed', { threadId, item: { type: 'agentMessage', text: '⇄ HANDOFF\nWrote .dawnrun/handover.md.' } }));
     later(40, () => notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed', error: null } }));
   } else if (scenario === 'blocked') {
     later(20, () => notify('item/completed', { threadId, item: { type: 'agentMessage', text: '❌ BLOCKED: no access' } }));

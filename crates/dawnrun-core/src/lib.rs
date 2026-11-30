@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod defaults;
 pub mod docx;
 pub mod error;
+pub mod i18n;
 pub mod keep_awake;
 pub mod manifest;
 pub mod paths;

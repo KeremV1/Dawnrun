@@ -142,6 +142,7 @@ fn report_reads_codex_and_claude_logs() {
 
     assert_eq!(r.peak_parallel, 2);
     assert_eq!(r.totals.len(), 2);
+    dawnrun_core::i18n::set("tr");
     let line = report::one_line(&r);
     assert!(line.contains("Claude 1 iş") && line.contains("Codex 1 iş") && line.contains("aynı anda en çok 2 ajan"), "{line}");
 }

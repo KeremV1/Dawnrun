@@ -6,6 +6,18 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The interface in seven languages: English, Turkish, Russian, German, Spanish, French and
+  Portuguese (Brazil). Language and theme follow the system by default.
+- The dictate button starts macOS Dictation on macOS.
+
+### Changed
+
+- The queue folders have English names (`Waiting`, `Running`, `Done`, `Logs`, `Projects`), and so
+  do the files inside. Queues from 0.3 are moved over automatically on first start.
+- The handover note of a switched lead is `.dawnrun/handover.md`.
+
 ## [0.3.0]
 
 Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.

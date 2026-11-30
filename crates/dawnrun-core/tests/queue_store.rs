@@ -205,7 +205,7 @@ fn retry_requeues_failed_jobs_only() {
     manifest::add_files(&e.qp, &["a.md", "b.md"].map(|n| e.src.join(n))).unwrap();
     let m = manifest::read(&e.qp);
     let (a, b) = (m.items[0].id.clone(), m.items[1].id.clone());
-    // a: failed after running (its file sits in "2 - DEVAM EDİYOR"), with a conversation.
+    // a: failed after running (its file sits in "Running"), with a conversation.
     manifest::update(&e.qp, |m| {
         let it = &mut m.items[0];
         manifest::move_item_file(&e.qp, it, &e.qp.run).unwrap();
@@ -295,7 +295,7 @@ fn powershell_manifest_round_trip() {
     { "id": "ffffffff", "file": "x.md", "title": "x", "state": "weird", "runs": null, "fails": null }
   ]
 }"#;
-    w(&e.qp.data, "sira.json", ps);
+    w(&e.qp.data, "queue.json", ps);
     let m = manifest::read(&e.qp);
     assert_eq!(m.items.len(), 2);
     let a = &m.items[0];
@@ -326,7 +326,7 @@ fn powershell_manifest_round_trip() {
 fn corrupt_or_missing_manifest_is_empty() {
     let e = env();
     assert!(manifest::read(&e.qp).items.is_empty());
-    w(&e.qp.data, "sira.json", "{ not json");
+    w(&e.qp.data, "queue.json", "{ not json");
     assert!(manifest::read(&e.qp).items.is_empty());
 }
 
@@ -381,11 +381,11 @@ fn concurrent_updates_do_not_lose_items() {
 #[test]
 fn layout_names_match_powershell() {
     let e = env();
-    assert!(e.qp.wait.ends_with("1 - BEKLEYEN"));
-    assert!(e.qp.run.ends_with("2 - DEVAM EDİYOR"));
-    assert!(e.qp.done.ends_with("3 - BİTTİ"));
+    assert!(e.qp.wait.ends_with("Waiting"));
+    assert!(e.qp.run.ends_with("Running"));
+    assert!(e.qp.done.ends_with("Done"));
     assert!(e.qp.live.exists() && e.qp.data.starts_with(&e.qp.log));
-    assert!(e.qp.claude_limits.ends_with("kota-claude.json"));
+    assert!(e.qp.claude_limits.ends_with("quota-claude.json"));
 }
 
 #[test]
@@ -440,4 +440,34 @@ fn docx_and_pdf_prompts_are_accepted() {
     let p = prompt_meta::read(&e.qp.wait.join("Spec.pdf")).unwrap();
     assert_eq!(p.title, "Spec");
     assert!(p.prompt.contains("attached PDF \"Spec.pdf\""));
+}
+
+#[test]
+fn migrate_moves_the_turkish_layout_to_english_names() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("q");
+    let old_data = root.join("4 - KAYITLAR").join(".veri");
+    std::fs::create_dir_all(old_data.join("ekip").join("job1").join("istek")).unwrap();
+    std::fs::create_dir_all(root.join("1 - BEKLEYEN")).unwrap();
+    std::fs::create_dir_all(root.join("Projeler").join("Site")).unwrap();
+    let old_cwd = root.join("Projeler").join("Site");
+    let item = serde_json::json!({ "items": [{ "id": "a", "file": "a.md", "title": "A", "cwd": old_cwd.to_string_lossy() }] });
+    std::fs::write(old_data.join("sira.json"), item.to_string()).unwrap();
+    std::fs::write(old_data.join("ayarlar.json"), "{}").unwrap();
+    std::fs::write(old_data.join("ekip").join("job1-gorevler.json"), "[]").unwrap();
+
+    let qp = dawnrun_core::paths::QueuePaths::new(&root);
+    qp.init().unwrap();
+
+    assert!(qp.wait.is_dir() && !root.join("1 - BEKLEYEN").exists());
+    assert!(qp.settings.is_file());
+    assert!(qp.data.join("team").join("job1").join("requests").is_dir());
+    assert!(qp.data.join("team").join("job1-tasks.json").is_file());
+    assert!(qp.work.join("Site").is_dir());
+    let text = std::fs::read_to_string(&qp.manifest).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["items"][0]["cwd"].as_str().unwrap(), qp.work.join("Site").to_string_lossy());
+    // a second run finds nothing to move
+    qp.init().unwrap();
+    assert!(qp.manifest.is_file());
 }

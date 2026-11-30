@@ -33,6 +33,9 @@ fn env() -> Option<Env> {
     if !have_node() {
         return None;
     }
+    // the engine resolves its language from settings/OS: pin it so the asserted log text is Turkish
+    std::env::set_var("DAWNRUN_LANG", "tr");
+    dawnrun_core::i18n::set("tr");
     let tmp = tempfile::tempdir().unwrap();
     let qp = QueuePaths::new(tmp.path().join("q"));
     qp.init().unwrap();

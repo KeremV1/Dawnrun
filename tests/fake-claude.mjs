@@ -77,8 +77,8 @@ if (pi >= 0 && argv[pi + 1] === '.') {         // probe
       later(660, () => block({ type: 'text', text: 'Slow done.' }));
       later(700, () => { result({ result: 'Slow done.' }); process.exit(0); });
     } else if (scenario === 'handoff') {
-      later(20, () => block({ type: 'text', text: '⇄ HANDOFF\nWrote .dawnrun/devir.md.' }));
-      later(40, () => { result({ result: '⇄ HANDOFF\nWrote .dawnrun/devir.md.' }); process.exit(0); });
+      later(20, () => block({ type: 'text', text: '⇄ HANDOFF\nWrote .dawnrun/handover.md.' }));
+      later(40, () => { result({ result: '⇄ HANDOFF\nWrote .dawnrun/handover.md.' }); process.exit(0); });
     } else if (scenario === 'blocked') {
       later(20, () => block({ type: 'text', text: '❌ BLOCKED: no access' }));
       later(40, () => { result({ result: '❌ BLOCKED: no access' }); process.exit(0); });

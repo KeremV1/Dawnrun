@@ -1,6 +1,6 @@
 //! Job attachments (images, PDFs, any file).
 //!
-//! Added files are copied into the queue (`.veri/ekler/<job id>/`) so the job keeps them even if the
+//! Added files are copied into the queue (`.data/ekler/<job id>/`) so the job keeps them even if the
 //! originals move. When the job starts they are copied once more into its working folder
 //! (`<cwd>/.dawnrun/ekler/`): both agents can read files there without asking, and a `.gitignore`
 //! keeps them out of the user's repository.
@@ -13,7 +13,7 @@ use crate::paths::QueuePaths;
 
 /// The job's attachment folder inside the queue.
 pub fn store_dir(qp: &QueuePaths, id: &str) -> PathBuf {
-    qp.data.join("ekler").join(id)
+    qp.data.join("attachments").join(id)
 }
 
 /// Where a manifest entry points: absolute paths as they are, names inside [`store_dir`].
@@ -49,7 +49,7 @@ pub fn add(qp: &QueuePaths, id: &str, paths: &[PathBuf]) -> Result<AddResult, Er
     manifest::update(qp, |m| -> Result<AddResult, Error> {
         let it = m.items.iter_mut().find(|i| i.id == id).ok_or_else(|| Error::NotFound(id.to_string()))?;
         if !matches!(it.state, State::Waiting | State::Failed) {
-            return Err(Error::Busy(format!("job {id} is not waiting")));
+            return Err(Error::Busy(crate::i18n::tf("error.job_not_waiting", &[("id", id)])));
         }
         let mut res = AddResult::default();
         for src in paths {
@@ -73,7 +73,7 @@ pub fn remove(qp: &QueuePaths, id: &str, entry: &str) -> Result<(), Error> {
     manifest::update(qp, |m| -> Result<(), Error> {
         let it = m.items.iter_mut().find(|i| i.id == id).ok_or_else(|| Error::NotFound(id.to_string()))?;
         if it.state == State::Running {
-            return Err(Error::Busy(format!("job {id} is running")));
+            return Err(Error::Busy(crate::i18n::tf("error.job_running", &[("id", id)])));
         }
         let before = it.attachments.len();
         it.attachments.retain(|a| a != entry);
@@ -106,7 +106,7 @@ pub fn stage(qp: &QueuePaths, id: &str, entries: &[String], extra: Option<&Path>
         return srcs;
     }
     let root = cwd.join(".dawnrun");
-    let dir = root.join("ekler");
+    let dir = root.join("attachments");
     if std::fs::create_dir_all(&dir).is_err() {
         return srcs;
     }

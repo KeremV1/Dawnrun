@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 import logoUrl from '../assets/dawnrun-256.png';
+import { t, tp, setLang, lang, locale, resolveLang, LANGS, LANGUAGE_NAMES, type Lang, type MessageKey } from './i18n';
 
 type Agent = 'codex' | 'claude';
 type State = 'waiting' | 'running' | 'done' | 'failed';
@@ -30,11 +31,11 @@ const AGENTS: Agent[] = ['codex', 'claude'];
 /** "↪ Codex'ten devralındı" for a job handed over from another agent, else ''. */
 function handedText(from: string | null | undefined): string {
   if (from !== 'codex' && from !== 'claude') return '';
-  return `↪ ${AGENT_NAME[from]}${from === 'codex' ? "'ten" : "'dan"} devralındı`;
+  return t(from === 'codex' ? 'job.handedFrom.codex' : 'job.handedFrom.claude');
 }
-/** An agent switched off in Ayarlar keeps its jobs waiting; its choices are shown, faded and not clickable. */
+/** An agent switched off in Settings keeps its jobs waiting; its choices are shown, faded and not clickable. */
 const isOn = (a: Agent) => settings.agents[a]?.enabled ?? true;
-const OFF = (a: Agent) => `${AGENT_NAME[a]} Ayarlar'da kapalı · işleri sırada bekler`;
+const OFF = (a: Agent) => t('agent.offTip', { agent: AGENT_NAME[a] });
 const win = getCurrentWindow();
 let dir = '';
 let snap: Snapshot | null = null;
@@ -66,6 +67,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-theme-choice]').forEach((b) 
   b.addEventListener('click', () => applyTheme(b.dataset.themeChoice as ThemeChoice)));
 
 // ---------------------------------------------------------------- time helpers
+/** "%40" in Turkish, "40%" in English. */
+const pctText = (n: number) => t('pct', { n });
 function toDate(v: number | string | null): Date | null {
   if (v === null || v === undefined) return null;
   if (typeof v === 'number') return new Date(v * 1000);
@@ -75,13 +78,13 @@ function toDate(v: number | string | null): Date | null {
 function until(d: Date | null): string {
   if (!d) return '';
   const mins = Math.ceil((d.getTime() - Date.now()) / 60000);
-  if (mins <= 0) return 'şimdi';
+  if (mins <= 0) return t('time.now');
   const h = Math.floor(mins / 60), m = mins % 60;
-  if (h >= 24) return `${Math.floor(h / 24)} gün ${h % 24} sa sonra`;
-  return h ? `${h} sa ${m} dk sonra` : `${m} dk sonra`;
+  if (h >= 24) return t('time.inDaysHours', { d: Math.floor(h / 24), h: h % 24 });
+  return h ? t('time.inHoursMin', { h, m }) : t('time.inMin', { m });
 }
-const hhmm = (d: Date) => d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-const dayTime = (d: Date) => d.toLocaleString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+const hhmm = (d: Date) => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+const dayTime = (d: Date) => d.toLocaleString(locale(), { day: 'numeric', month: 'long', weekday: 'long', hour: '2-digit', minute: '2-digit' });
 
 // ---------------------------------------------------------------- quota
 function level(left: number) { return left <= 10 ? 'bad' : left <= 25 ? 'warn' : 'ok'; }
@@ -96,17 +99,17 @@ function quotaRow(label: string, w: QuotaWindow, long: boolean) {
     const left = Math.max(0, Math.min(100, Math.round(w.left)));
     const used = 100 - left;
     fill.style.width = `${Math.max(used, used > 0 ? 2 : 0)}%`; fill.className = `bg-${level(left)}`;
-    val.textContent = `%${used}`; val.className = `val lvl-${level(left)}`;
-    val.title = `%${used} kullanıldı · %${left} kaldı`;
-    leftText = `%${left} kaldı · `;
+    val.textContent = pctText(used); val.className = `val lvl-${level(left)}`;
+    val.title = t('quota.usedLeft', { used, left });
+    leftText = t('quota.leftPrefix', { left });
   }
   bar.append(fill); row.append(bar, val);
   // short line under the bar; the full reset time is in the tooltip
   const d = toDate(w.resets);
   if (d || leftText) {
-    const when = d ? (long ? d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : hhmm(d)) : '';
-    const sub = el('span', 'sub', `${leftText}${when ? `yenilenir ${when}` : ''}`);
-    if (d) sub.title = long ? `Sıfırlanma: ${dayTime(d)}` : `Sıfırlanma: ${hhmm(d)} · ${until(d)}`;
+    const when = d ? (long ? d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' }) : hhmm(d)) : '';
+    const sub = el('span', 'sub', `${leftText}${when ? t('quota.resets', { when }) : ''}`);
+    if (d) sub.title = long ? t('quota.resetAt', { when: dayTime(d) }) : t('quota.resetAtIn', { when: hhmm(d), rel: until(d) });
     row.append(sub);
   }
   return row;
@@ -115,13 +118,13 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
   host.replaceChildren();
   const head = el('div', 'agent-head');
   head.append(el('i', `dot ${agent}`), el('span', '', AGENT_NAME[agent]));
-  if (waiting) head.append(el('span', 'badge idle', `${waiting} iş bekliyor`));
+  if (waiting) head.append(el('span', 'badge idle', tp('quota.waiting', waiting)));
   host.append(head);
   host.classList.toggle('inactive', !isOn(agent));
   host.title = isOn(agent) ? '' : OFF(agent);
-  if (!isOn(agent)) head.append(el('span', 'soon', 'kapalı'));
-  if (!q) { host.append(el('div', 'quota-empty', 'Kota henüz okunmadı.')); return; }
-  host.append(quotaRow('5 saatlik', q.fiveHour, false), quotaRow('Haftalık', q.weekly, true));
+  if (!isOn(agent)) head.append(el('span', 'soon', t('agent.off')));
+  if (!q) { host.append(el('div', 'quota-empty', t('quota.notRead'))); return; }
+  host.append(quotaRow(t('quota.fiveHour'), q.fiveHour, false), quotaRow(t('quota.weekly'), q.weekly, true));
 }
 
 // ---------------------------------------------------------------- rows
@@ -130,49 +133,49 @@ function modelChip(it: Item) {
   // no model chosen = the default one (Claude Opus, Codex's newest Sol), shown as such
   const id = it.model ?? defaultModel(a)?.id ?? null;
   const known = id ? models?.[a]?.find((m) => m.id === id) : undefined;
-  const name = known?.name ?? id ?? 'varsayılan model';
+  const name = known?.name ?? id ?? t('model.default');
   const effort = it.effort ?? defaultEffort;
   const roles = it.team?.roles ?? [];
   if (roles.length) {
     // a team job: say so first, then who leads
     const c = el('span', 'chip team');
-    c.append(el('i', 'dot team'), el('span', '', `Ekip · ${name} + ${roles.length}`));
+    c.append(el('i', 'dot team'), el('span', '', t('chip.team', { name, n: roles.length })));
     c.title = [
-      'Ekip işi',
-      `Yönetici: ${AGENT_NAME[a]} · ${name} · ${EFFORT_NAME[effort] ?? effort}`,
+      t('chip.teamJob'),
+      t('chip.lead', { agent: AGENT_NAME[a], name, effort: EFFORT_NAME[effort] ?? effort }),
       ...roles.map((r) => `${r.name}: ${pickLine(r.agent, r.model ?? defaultModel(r.agent)?.id ?? null, r.effort ?? defaultEffort)}`),
     ].join('\n');
     return c;
   }
   const c = el('span', `chip ${a}${isOn(a) ? '' : ' inactive'}`);
   c.append(el('i', `dot ${a}`), el('span', '', `${name} · ${EFFORT_NAME[effort] ?? effort}`));
-  c.title = `${AGENT_NAME[a]} · ${it.model ?? `${name} (varsayılan)`} · efor ${it.effort ?? `${effort} (varsayılan)`}${isOn(a) ? '' : `\n${OFF(a)}`}`;
+  c.title = `${t('chip.tip', { agent: AGENT_NAME[a], model: it.model ?? t('common.withDefault', { v: name }), effort: it.effort ?? t('common.withDefault', { v: effort }) })}${isOn(a) ? '' : `\n${OFF(a)}`}`;
   return c;
 }
 function stateBadge(it: Item) {
   const b = el('span');
-  const t = (cls: string, text: string) => { b.className = `badge ${cls}`; b.append(el('span', '', text)); b.title = text; };
+  const mk = (cls: string, text: string) => { b.className = `badge ${cls}`; b.append(el('span', '', text)); b.title = text; };
   switch (it.state) {
-    case 'done': t('ok', '✓  Tamamlandı'); break;
-    case 'failed': t('bad', it.result ? `Hata · ${it.result}` : 'Hata'); break;
-    case 'running': t('run', `▶  ${it.activity ?? 'Çalışıyor'}`); break;
-    default: t('idle', !isOn(it.agentEffective) ? `${AGENT_NAME[it.agentEffective]} kapalı · bekliyor` : it.thread ? 'Yarım · sürecek' : 'Bekliyor');
+    case 'done': mk('ok', t('job.status.done')); break;
+    case 'failed': mk('bad', it.result ? t('job.status.failedWith', { result: it.result }) : t('job.status.failed')); break;
+    case 'running': mk('run', `▶  ${it.activity ?? t('job.status.running')}`); break;
+    default: mk('idle', !isOn(it.agentEffective) ? t('job.status.agentOff', { agent: AGENT_NAME[it.agentEffective] }) : it.thread ? t('job.status.partial') : t('job.status.waiting'));
   }
   return b;
 }
 function progressBar(it: Item) {
   const bar = el('div', 'bar'); const f = el('i');
-  const t = it.tasks;
+  const tk = it.tasks;
   if (it.state === 'done') { f.style.width = '100%'; f.className = 'bg-ok'; }
   else if (it.state === 'failed') { f.style.width = '100%'; f.className = 'bg-bad'; }
-  else if (it.state === 'running' && t && t.started > 0) {
+  else if (it.state === 'running' && tk && tk.started > 0) {
     // a team job: the bar fills as the tasks the lead handed out end (the lead may add more later)
-    const ended = t.done + t.failed;
-    const pct = Math.round((ended / t.started) * 100);
+    const ended = tk.done + tk.failed;
+    const pct = Math.round((ended / tk.started) * 100);
     bar.classList.add('running', 'tasks');
     f.style.width = `${Math.max(pct, 4)}%`;
-    const wrap = el('div', 'bar-wrap'); wrap.append(bar, el('span', 'bar-label', `${ended}/${t.started}`));
-    wrap.title = `Ekip görevleri: ${t.started} verildi · ${t.done} bitti${t.failed ? ` · ${t.failed} sorunlu` : ''} · ${t.started - ended} sürüyor (%${pct})`;
+    const wrap = el('div', 'bar-wrap'); wrap.append(bar, el('span', 'bar-label', `${ended}/${tk.started}`));
+    wrap.title = t('job.tasksTip', { started: tk.started, done: tk.done, failed: tk.failed ? t('job.tasksFailed', { n: tk.failed }) : '', running: tk.started - ended, pct });
     bar.append(f); return wrap;
   }
   else if (it.state === 'running') { bar.classList.add('running'); f.style.width = '100%'; }
@@ -186,7 +189,7 @@ function renderRows(items: Item[]) {
   host.replaceChildren();
   if (!items.length) {
     const e = el('div', 'empty');
-    e.innerHTML = '<strong>Sırada iş yok.</strong><br>“＋ İş oluştur”a bas ya da .md / .pdf / .docx dosyalarını pencereye sürükle: her dosya ayrı bir iş olur, sonra sürükleyerek sırala.<br>Model ve efor dosyada yazmıyorsa satırdan seçilir.';
+    e.append(el('strong', '', t('rows.empty.title')), document.createElement('br'), t('rows.empty.hint'), document.createElement('br'), t('rows.empty.hint2'));
     host.append(e); return;
   }
   items.forEach((it, i) => {
@@ -196,7 +199,7 @@ function renderRows(items: Item[]) {
     const job = el('div', 'job');
     const title = el('span', 'job-title clamp2', it.title); title.title = it.title;
     const subText = [
-      handedText(it.handed_from), it.team?.roles.length ? `ekip: ${it.team.roles.length} rol` : '', it.attachments.length ? `${it.attachments.length} ek` : '', it.file,
+      handedText(it.handed_from), it.team?.roles.length ? tp('job.teamRoles', it.team.roles.length) : '', it.attachments.length ? tp('job.attachments', it.attachments.length) : '', it.file,
     ].filter(Boolean).join(' · ');
     const sub = el('span', 'job-sub ellipsis', subText); sub.title = subText;
     job.append(title, sub);
@@ -249,7 +252,7 @@ function startDrag(e: PointerEvent, row: HTMLElement, it: Item) {
 function renderEvents(events: EventView[]) {
   const host = $('events');
   host.replaceChildren();
-  if (!events.length) { host.append(el('p', 'muted small', 'Henüz olay yok.')); return; }
+  if (!events.length) { host.append(el('p', 'muted small', t('events.none'))); return; }
   [...events].reverse().slice(0, 60).forEach((e) => {
     const row = el('div', `ev${e.agent ? ' ' + e.agent : ''}`);
     row.append(el('i', `dot${e.agent ? ' ' + e.agent : ''}`), el('time', '', e.time), el('p', '', e.text));
@@ -277,12 +280,16 @@ function loadModels(force = false): Promise<void> {
   if (!modelsLoading || force) {
     modelsLoading = invoke<ModelLists>('models', { dir, force })
       .then((m) => { models = m; if (snap) renderRows(snap.items); })
-      .catch((e) => toast(`Model listesi okunamadı: ${e}`))
+      .catch((e) => toast(t('model.readFailed', { err: String(e) })))
       .finally(() => { modelsLoading = null; if (drawerId || composerOpen) reopenDrawer(); });
   }
   return modelsLoading ?? Promise.resolve();
 }
-const EFFORT_NAME: Record<string, string> = { low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek', ultra: 'Ultra' };
+// getters: the names follow the current language and are only read after it is set
+const EFFORT_NAME: Record<string, string> = {
+  get low() { return t('effort.low'); }, get medium() { return t('effort.medium'); }, get high() { return t('effort.high'); },
+  get xhigh() { return t('effort.xhigh'); }, get max() { return t('effort.max'); }, get ultra() { return t('effort.ultra'); },
+};
 
 function applyDemoPatch(it: Item): Item {
   const p = demoPatches.get(it.id);
@@ -314,25 +321,25 @@ function drawerActions(it: Item): HTMLElement | null {
     lastRowsKey = ''; await refresh(); reopenDrawer();
   };
   if (it.state === 'waiting') {
-    const up = el('button', '', '↑ Yukarı'); up.title = 'Sırada bir öne al';
-    const down = el('button', '', '↓ Aşağı'); down.title = 'Sırada bir arkaya al';
+    const up = el('button', '', t('drawer.up')); up.title = t('drawer.upTip');
+    const down = el('button', '', t('drawer.down')); down.title = t('drawer.downTip');
     up.disabled = pos <= 0; down.disabled = pos < 0 || pos >= items.length - 1;
     up.onclick = () => void after(invoke('reorder', { dir, id: it.id, index: pos - 1 }));
     down.onclick = () => void after(invoke('reorder', { dir, id: it.id, index: pos + 1 }));
-    bar.append(up, down, el('span', 'muted small', `Sırada ${pos + 1}. iş`));
+    bar.append(up, down, el('span', 'muted small', t('drawer.position', { n: pos + 1 })));
     return bar;
   }
   if (it.state === 'failed') {
-    const again = el('button', 'primary', '↻ Yeniden dene');
-    again.title = it.thread ? 'Aynı sohbetten sürer; ajan önceki denemeyi görür' : 'Bekleyenlere döner';
+    const again = el('button', 'primary', t('drawer.retry'));
+    again.title = it.thread ? t('drawer.retryTipThread') : t('drawer.retryTip');
     again.onclick = () => void after(invoke('retry_item', { dir, id: it.id, fresh: false }),
-      snap?.running ? 'İş bekleyenlere döndü · sıra çalıştığı için birazdan başlar' : 'İş bekleyenlere döndü');
+      snap?.running ? t('drawer.retriedRunning') : t('drawer.retried'));
     bar.append(again);
     if (it.thread) {
-      const fresh = el('button', '', 'Baştan başlat');
-      fresh.title = 'Yeni bir sohbette, prompt dosyasının şimdiki haliyle baştan başlar';
+      const fresh = el('button', '', t('drawer.fresh'));
+      fresh.title = t('drawer.freshTip');
       fresh.onclick = () => void after(invoke('retry_item', { dir, id: it.id, fresh: true }),
-        'İş yeni sohbetle baştan başlayacak');
+        t('drawer.freshToast'));
       bar.append(fresh);
     }
     return bar;
@@ -347,11 +354,11 @@ interface PromptPreview { text: string; path: string; chars: number; truncated: 
 /** PROMPT section: the text the agent gets (front matter removed), filled in when it has been read. */
 function promptSection(it: Item) {
   const sec = el('section', 'pick prompt');
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', 'PROMPT'));
-  const info = el('span', 'muted small', 'okunuyor…');
-  const expand = el('button', 'link-btn', 'Genişlet'); expand.hidden = true;
-  const ext = el('button', 'link-btn', 'Dosyayı aç');
-  ext.title = 'Prompt dosyasını varsayılan düzenleyicide aç';
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('common.prompt')));
+  const info = el('span', 'muted small', t('common.reading'));
+  const expand = el('button', 'link-btn', t('common.expand')); expand.hidden = true;
+  const ext = el('button', 'link-btn', t('prompt.openFile'));
+  ext.title = t('prompt.openFileTip');
   ext.onclick = () => invoke('open_prompt', { dir, id: it.id }).catch((e) => toast(String(e)));
   const editable = it.state === 'waiting' || it.state === 'failed';   // changes would not reach a running agent
   if (!editable) ext.hidden = true;
@@ -359,54 +366,54 @@ function promptSection(it: Item) {
   const box = el('pre', 'prompt-text');
   // actions under the text: edit in place, or add notes below it (translated into English)
   const acts = el('div', 'opts prompt-acts'); acts.hidden = true;
-  const edit = el('button', '', '✎ Düzenle'); edit.title = 'Promptu burada düzenle';
-  const add = el('button', '', '＋ Ekle'); add.title = 'Promptun altına ek istek yaz; İngilizceye çevrilip ayrı bir bölüm olarak eklenir';
+  const edit = el('button', '', t('prompt.edit')); edit.title = t('prompt.editTip');
+  const add = el('button', '', t('prompt.add')); add.title = t('prompt.addTip');
   acts.append(edit, add);
   sec.append(h, box, acts);
-  expand.onclick = () => { const open = box.classList.toggle('open'); expand.textContent = open ? 'Daralt' : 'Genişlet'; };
+  expand.onclick = () => { const open = box.classList.toggle('open'); expand.textContent = open ? t('common.collapse') : t('common.expand'); };
   let full = '';
   edit.onclick = () => {
     const ta = el('textarea', 'prompt-edit'); ta.value = full; ta.spellcheck = false;
     const bar = el('div', 'opts');
-    const save = el('button', 'primary', 'Kaydet');
-    const cancel = el('button', '', 'Vazgeç');
+    const save = el('button', 'primary', t('common.save'));
+    const cancel = el('button', '', t('common.cancel'));
     const mic = dictateButton(ta);
-    const tr = el('button', '', '⇄ İngilizceye çevir');
-    tr.title = 'Promptun tamamını İngilizceye çevirir (Codex Luna ya da Claude Haiku, kotası boş olan). Sonucu kaydetmeden önce görürsün.';
-    const undo = el('button', 'link-btn', 'Çeviriyi geri al'); undo.hidden = true;
+    const tr = el('button', '', t('prompt.translate'));
+    tr.title = t('prompt.translateTip');
+    const undo = el('button', 'link-btn', t('prompt.undoTranslation')); undo.hidden = true;
     const note = el('span', 'muted small tr-note');
     bar.append(save, cancel, mic, tr, undo, note);
     box.replaceWith(ta); sec.append(bar); acts.hidden = true; expand.hidden = true;
     ta.focus();
     let before = '';
     tr.onclick = async () => {
-      if (!ta.value.trim()) { toast('Çevrilecek metin yok.'); return; }
-      tr.disabled = true; save.disabled = true; ta.readOnly = true; note.textContent = 'çevriliyor…';
+      if (!ta.value.trim()) { toast(t('prompt.nothingToTranslate')); return; }
+      tr.disabled = true; save.disabled = true; ta.readOnly = true; note.textContent = t('prompt.translating');
       try {
         const r = await invoke<{ text: string; by: string }>('translate_text', { dir, id: it.id, text: ta.value, mode: 'whole' });
         before = ta.value; ta.value = r.text; undo.hidden = false;
-        note.textContent = `${r.by} çevirdi · kontrol et, sonra Kaydet`;
+        note.textContent = t('prompt.translatedBy', { by: r.by });
       } catch (e) { note.textContent = ''; toast(String(e)); }
       finally { tr.disabled = false; save.disabled = false; ta.readOnly = false; }
     };
-    undo.onclick = () => { ta.value = before; undo.hidden = true; note.textContent = 'çeviri geri alındı'; };
+    undo.onclick = () => { ta.value = before; undo.hidden = true; note.textContent = t('prompt.translationUndone'); };
     cancel.onclick = () => reopenDrawer();
     save.onclick = async () => {
-      if (!ta.value.trim()) { toast('Prompt boş olamaz.'); return; }
+      if (!ta.value.trim()) { toast(t('prompt.empty')); return; }
       try { await invoke('save_prompt', { dir, id: it.id, text: ta.value }); } catch (e) { toast(String(e)); return; }
-      toast('Prompt kaydedildi'); reopenDrawer();
+      toast(t('prompt.saved')); reopenDrawer();
     };
   };
   add.onclick = () => {
     acts.hidden = true;
     const box2 = el('div', 'prompt-add');
-    box2.append(el('div', 'cap', 'EK İSTEK'));
-    box2.append(el('p', 'muted small', 'Türkçe yazabilir ya da dikte edebilirsin. İngilizceye çevrilir ve promptun altına "★ Additional instructions" bölümü olarak eklenir; promptun kendisi değişmez. Eklerdeki dosyalara buradan değinebilirsin (ör. "renkleri ekteki paletten al").'));
-    const ta = el('textarea', 'prompt-edit add'); ta.placeholder = 'Ör. Uygulamanın renklerini ekteki paletten al; koyu temayı da ona göre ayarla.';
+    box2.append(el('div', 'cap', t('prompt.extraCap')));
+    box2.append(el('p', 'muted small', t('prompt.extraHint')));
+    const ta = el('textarea', 'prompt-edit add'); ta.placeholder = t('prompt.extraPlaceholder');
     const bar = el('div', 'opts');
-    const go = el('button', 'primary', 'Çevir ve göster');
-    const raw = el('button', '', 'Çevirmeden ekle'); raw.title = 'Yazdığını olduğu gibi ekler';
-    const cancel = el('button', '', 'Vazgeç');
+    const go = el('button', 'primary', t('prompt.translateShow'));
+    const raw = el('button', '', t('prompt.addRaw')); raw.title = t('prompt.addRawTip');
+    const cancel = el('button', '', t('common.cancel'));
     const note = el('span', 'muted small tr-note');
     bar.append(go, raw, cancel, dictateButton(ta), note);
     box2.append(ta, bar);
@@ -415,21 +422,21 @@ function promptSection(it: Item) {
     cancel.onclick = () => reopenDrawer();
     const append = async (text: string) => {
       try { await invoke('append_prompt', { dir, id: it.id, text }); } catch (e) { toast(String(e)); return; }
-      toast('Prompta eklendi'); reopenDrawer();
+      toast(t('prompt.appended')); reopenDrawer();
     };
-    raw.onclick = () => { if (ta.value.trim()) void append(ta.value); else toast('Önce eklenecek metni yaz.'); };
+    raw.onclick = () => { if (ta.value.trim()) void append(ta.value); else toast(t('prompt.writeFirst')); };
     go.onclick = async () => {
-      if (!ta.value.trim()) { toast('Önce eklenecek metni yaz.'); ta.focus(); return; }
-      go.disabled = true; raw.disabled = true; ta.readOnly = true; note.textContent = 'çevriliyor…';
+      if (!ta.value.trim()) { toast(t('prompt.writeFirst')); ta.focus(); return; }
+      go.disabled = true; raw.disabled = true; ta.readOnly = true; note.textContent = t('prompt.translating');
       let r: { text: string; by: string };
       try { r = await invoke<{ text: string; by: string }>('translate_text', { dir, id: it.id, text: ta.value, mode: 'addition' }); }
-      catch (e) { note.textContent = 'çeviri olmadı · istersen çevirmeden ekle'; toast(String(e)); go.disabled = false; raw.disabled = false; ta.readOnly = false; return; }
+      catch (e) { note.textContent = t('prompt.translateFailed'); toast(String(e)); go.disabled = false; raw.disabled = false; ta.readOnly = false; return; }
       // show what the agent will get; it can still be corrected before adding
       const out = el('textarea', 'prompt-edit add'); out.value = r.text; out.spellcheck = false;
-      const outCap = el('div', 'pick-head'); outCap.append(el('span', 'cap', 'AJANA GİDECEK'), el('span', 'muted small', `${r.by} çevirdi · düzeltebilirsin`));
+      const outCap = el('div', 'pick-head'); outCap.append(el('span', 'cap', t('prompt.toAgentCap')), el('span', 'muted small', t('prompt.translatedEditable', { by: r.by })));
       const bar2 = el('div', 'opts');
-      const ok = el('button', 'primary', 'Prompta ekle');
-      const back = el('button', '', 'Geri dön');
+      const ok = el('button', 'primary', t('prompt.appendBtn'));
+      const back = el('button', '', t('prompt.back'));
       bar2.append(ok, back);
       bar.hidden = true; ta.readOnly = true;
       box2.append(outCap, out, bar2);
@@ -445,13 +452,13 @@ function promptSection(it: Item) {
       const canEdit = editable && /\.(md|markdown|txt)$/i.test(p.path);
       acts.hidden = !canEdit;
       edit.hidden = p.truncated;   // the whole text is needed to edit; adding below works on any length
-      box.textContent = p.text || '(boş)';
-      if (p.truncated) box.append(el('span', 'muted', `\n\n… ${p.chars.toLocaleString('tr-TR')} karakterin ilk bölümü gösteriliyor`));
-      info.textContent = `${p.chars.toLocaleString('tr-TR')} karakter · ajana giden metin`;
+      box.textContent = p.text || t('prompt.emptyBox');
+      if (p.truncated) box.append(el('span', 'muted', `\n\n${t('prompt.truncated', { chars: p.chars.toLocaleString(locale()) })}`));
+      info.textContent = t('prompt.chars', { chars: p.chars.toLocaleString(locale()) });
       if (p.path) info.title = p.path;
       requestAnimationFrame(() => { expand.hidden = box.scrollHeight <= box.clientHeight + 2; });
     })
-    .catch((e) => { info.textContent = 'okunamadı'; box.textContent = String(e); box.classList.add('bad'); });
+    .catch((e) => { info.textContent = t('common.unreadable'); box.textContent = String(e); box.classList.add('bad'); });
   return sec;
 }
 
@@ -474,7 +481,7 @@ let secondOpinion = readPref('dawnrun.secondOpinion2', { on: false }).on;
 let plannerOpen = false;
 
 function modelLabel(agent: Agent, id: string | null) {
-  if (!id) return 'varsayılan model';
+  if (!id) return t('model.default');
   return models?.[agent]?.find((m) => m.id === id)?.name ?? id;
 }
 function pickLine(agent: Agent, model: string | null, effort: string | null) {
@@ -519,16 +526,16 @@ function agentSeg(cur: Agent, pick: (a: Agent) => void) {
 }
 /** A select whose empty value is "the default": it shows the default's name and a small "varsayılan" tag. */
 function withDefTag(s: HTMLSelectElement) {
-  const w = el('div', 'sel-wrap'); const tag = el('span', 'def-tag', 'varsayılan');
+  const w = el('div', 'sel-wrap'); const tag = el('span', 'def-tag', t('common.defaultTag'));
   const sync = () => { const def = s.value === ''; tag.hidden = !def; s.classList.toggle('has-tag', def); };
   s.addEventListener('change', sync); sync();
   w.append(s, tag); return w;
 }
 function modelSelect(agent: Agent, value: string | null, onChange: (m: string | null) => void) {
   const list = models?.[agent] ?? [];
-  const s = el('select', 'role-select'); s.title = 'Model';
+  const s = el('select', 'role-select'); s.title = t('common.model');
   const fallback = defaultModel(agent);
-  s.append(new Option(fallback ? fallback.name : 'Varsayılan model', ''));
+  s.append(new Option(fallback ? fallback.name : t('model.defaultOpt'), ''));
   for (const m of list) s.append(new Option(m.name, m.id));
   if (value && !list.some((m) => m.id === value)) s.append(new Option(value, value));
   s.value = value ?? '';
@@ -536,7 +543,7 @@ function modelSelect(agent: Agent, value: string | null, onChange: (m: string | 
   return withDefTag(s);
 }
 function effortSelect(efforts: string[], value: string | null, onChange: (e: string | null) => void) {
-  const s = el('select', 'role-select'); s.title = 'Efor';
+  const s = el('select', 'role-select'); s.title = t('common.effort');
   s.append(new Option(EFFORT_NAME[defaultEffort] ?? defaultEffort, ''));
   for (const e of efforts) s.append(new Option(EFFORT_NAME[e] ?? e, e));
   if (value && !efforts.includes(value)) s.append(new Option(value, value));
@@ -546,11 +553,11 @@ function effortSelect(efforts: string[], value: string | null, onChange: (e: str
 }
 /** The lead's name cell and lock: same box as a role's name, but fixed. */
 function leadName(label: string) {
-  const n = el('span', 'role-name fixed', label); n.title = 'Yönetici işi planlar, rollere dağıtır ve birleştirir';
+  const n = el('span', 'role-name fixed', label); n.title = t('team.leadTip');
   return n;
 }
 function leadLock() {
-  const l = el('span', 'lock', '🔒'); l.title = 'Yönetici bu işin kendi ajanıdır; çıkarılamaz, yalnız değiştirilir';
+  const l = el('span', 'lock', '🔒'); l.title = t('team.lockTip');
   return l;
 }
 
@@ -559,7 +566,7 @@ function leadLock() {
 function editRow(x: Pick3 & { name?: string }, label: string, remove: (() => void) | null, changed: () => void = reopenDrawer) {
   const row = el('div', `role ${x.agent} sg-edit`);
   if (remove) {
-    const name = el('input', 'role-name'); name.value = x.name ?? label; name.maxLength = 40; name.title = 'Rol adı';
+    const name = el('input', 'role-name'); name.value = x.name ?? label; name.maxLength = 40; name.title = t('team.roleName');
     name.onchange = () => { const v = name.value.trim(); if (v) x.name = v; else name.value = x.name ?? ''; };
     row.append(name);
   } else row.append(leadName(label));
@@ -567,7 +574,7 @@ function editRow(x: Pick3 & { name?: string }, label: string, remove: (() => voi
   const model = modelSelect(x.agent, x.model, (m) => { x.model = m; if (x.effort && !modelEfforts(x.agent, x.model).includes(x.effort)) x.effort = null; changed(); });
   const effort = effortSelect(modelEfforts(x.agent, x.model), x.effort, (e) => { x.effort = e; if (changed !== reopenDrawer) changed(); });
   row.append(agents, model, effort);
-  if (remove) { const del = el('button', 'icon-btn', '✕'); del.title = 'Rolü öneriden çıkar'; del.onclick = remove; row.append(del); }
+  if (remove) { const del = el('button', 'icon-btn', '✕'); del.title = t('team.removeFromSuggestion'); del.onclick = remove; row.append(del); }
   else row.append(leadLock());
   return row;
 }
@@ -576,20 +583,20 @@ function editRow(x: Pick3 & { name?: string }, label: string, remove: (() => voi
 function plannerSettings() {
   const box = el('div', 'planner');
   const row = el('div', 'opts');
-  const model = el('select', 'role-select'); model.title = 'Ekibi öneren model';
+  const model = el('select', 'role-select'); model.title = t('planner.modelTip');
   for (const a of ['claude', 'codex'] as Agent[]) {
     const g = document.createElement('optgroup'); g.label = AGENT_NAME[a];
     const def = defaultPlanner(a);
-    g.append(new Option(`${AGENT_NAME[a]} · ${def ? modelLabel(a, def) : 'varsayılan'} (varsayılan)`, `${a}|`));
+    g.append(new Option(t('planner.defaultOpt', { agent: AGENT_NAME[a], model: def ? modelLabel(a, def) : t('common.defaultTag') }), `${a}|`));
     for (const m of models?.[a] ?? []) if (m.id !== def) g.append(new Option(`${AGENT_NAME[a]} · ${m.name}`, `${a}|${m.id}`));
     model.append(g);
   }
   model.value = `${planner.agent}|${planner.model ?? ''}`;
   const cur = planner.model ?? defaultPlanner(planner.agent);
   const efforts = models?.[planner.agent]?.find((m) => m.id === cur)?.efforts ?? [];
-  const effort = el('select', 'role-select'); effort.title = 'Efor';
+  const effort = el('select', 'role-select'); effort.title = t('common.effort');
   for (const e of efforts) effort.append(new Option(EFFORT_NAME[e] ?? e, e));
-  if (!efforts.length) effort.append(new Option('Efor: olağan', ''));
+  if (!efforts.length) effort.append(new Option(t('planner.effortUsual'), ''));
   effort.value = planner.effort && efforts.includes(planner.effort) ? planner.effort : (efforts.includes('medium') ? 'medium' : efforts[0] ?? '');
   model.onchange = () => {
     const [a, m] = model.value.split('|') as [Agent, string];
@@ -597,12 +604,12 @@ function plannerSettings() {
     writePref('dawnrun.planner', planner); reopenDrawer();
   };
   effort.onchange = () => { planner = { ...planner, effort: effort.value || null }; writePref('dawnrun.planner', planner); };
-  const reset = el('button', 'link-btn', 'Varsayılana dön');
+  const reset = el('button', 'link-btn', t('planner.reset'));
   reset.onclick = () => { planner = { agent: 'claude', model: null, effort: 'medium' }; writePref('dawnrun.planner', planner); reopenDrawer(); };
   row.append(model, effort, reset);
   const other = otherAgent(planner.agent);
-  box.append(el('div', 'cap', 'ÖNERİYİ YAPAN MODEL'), row,
-    el('p', 'muted small', `İkinci görüş: ${pickLine(other, defaultPlanner(other), 'medium')}. Seçtiğin modelin 5 saatlik kotasında %25'ten az kaldıysa öneriyi bu model yapar.`));
+  box.append(el('div', 'cap', t('planner.cap')), row,
+    el('p', 'muted small', t('planner.secondNote', { pick: pickLine(other, defaultPlanner(other), 'medium') })));
   return box;
 }
 
@@ -610,49 +617,49 @@ function plannerSettings() {
 function suggestBlock(ctx: SuggestCtx) {
   const wrap = el('div', 'suggest');
   const bar = el('div', 'opts');
-  const go = el('button', 'suggest-btn', '✨ Prompttan ekip öner');
-  go.title = `${pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort)} promptu ve iki ajanın model listesini okuyup yönetici ve roller önerir. Biraz kota harcar.`;
-  const gear = el('button', `gear${plannerOpen ? ' on' : ''}`, '⚙'); gear.title = 'Öneriyi yapan model';
+  const go = el('button', 'suggest-btn', t('suggest.go'));
+  go.title = t('suggest.goTip', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) });
+  const gear = el('button', `gear${plannerOpen ? ' on' : ''}`, '⚙'); gear.title = t('planner.gearTip');
   gear.onclick = () => { plannerOpen = !plannerOpen; reopenDrawer(); };
   const second = el('button', `toggle${secondOpinion ? ' on' : ''}`);
   second.setAttribute('aria-pressed', String(secondOpinion));
-  second.append(el('i', 'box', secondOpinion ? '✓' : ''), el('span', '', 'İkinci görüş'));
+  second.append(el('i', 'box', secondOpinion ? '✓' : ''), el('span', '', t('suggest.second')));
   const other = otherAgent(planner.agent);
-  second.title = `Aynı anda ${pickLine(other, defaultPlanner(other), 'medium')} modeline de sorulur; iki öneri yan yana görünür (kota iki katı)`;
+  second.title = t('suggest.secondTip', { pick: pickLine(other, defaultPlanner(other), 'medium') });
   second.onclick = () => { secondOpinion = !secondOpinion; writePref('dawnrun.secondOpinion2', { on: secondOpinion }); reopenDrawer(); };
   bar.append(go, gear, second);
   wrap.append(bar);
   if (plannerOpen) wrap.append(plannerSettings());
   const state = advice.get(ctx.key);
   if (state === 'busy') {
-    go.disabled = true; go.textContent = '✨ Prompt okunuyor…';
-    wrap.append(el('p', 'muted small', 'Model promptu okuyup ekibi kuruyor; 1–2 dakika sürebilir.'));
+    go.disabled = true; go.textContent = t('suggest.busy');
+    wrap.append(el('p', 'muted small', t('suggest.busyNote')));
   } else if (state) {
     const card = (p: TeamPick, label: string, slot: string) => {
       const editing = cardEditing === `${ctx.key}:${slot}`;
       const c = el('div', `suggest-card${editing ? ' editing' : ''}`);
-      const head = el('div', 'pick-head'); head.append(el('span', 'cap', label), el('span', 'muted small', `${pickLine(p.by.agent, p.by.model, p.by.effort)} önerdi`));
+      const head = el('div', 'pick-head'); head.append(el('span', 'cap', label), el('span', 'muted small', t('suggest.by', { pick: pickLine(p.by.agent, p.by.model, p.by.effort) })));
       c.append(head);
-      const s = p.suggestion;   // edits change the stored suggestion in place, so "Uygula" takes them
+      const s = p.suggestion;   // edits change the stored suggestion in place, so applying it takes them
       if (editing) {
-        // one effort for everyone (e.g. bring all "Yüksek" down to "Orta"); each model keeps only efforts it offers
+        // one effort for everyone (e.g. bring all "High" down to "Medium"); each model keeps only efforts it offers
         const all = el('div', 'opts sg-all');
-        const pickAll = el('select', 'role-select'); pickAll.title = 'Yöneticinin ve bütün rollerin eforu';
-        pickAll.append(new Option('Tüm eforlar…', ''));
+        const pickAll = el('select', 'role-select'); pickAll.title = t('suggest.allEffortsTip');
+        pickAll.append(new Option(t('suggest.allEfforts'), ''));
         for (const e of ['low', 'medium', 'high', 'xhigh', 'max']) pickAll.append(new Option(EFFORT_NAME[e] ?? e, e));
         pickAll.onchange = () => {
           const e = pickAll.value; if (!e) return;
           const fit = (x: Pick3) => { const ef = modelEfforts(x.agent, x.model); x.effort = !ef.length || ef.includes(e) ? e : x.effort; };
           fit(s.lead); s.roles.forEach(fit); reopenDrawer();
         };
-        all.append(el('span', 'muted small', 'Hepsine aynı efor:'), pickAll);
+        all.append(el('span', 'muted small', t('suggest.sameForAll')), pickAll);
         c.append(all);
-        c.append(editRow(s.lead, 'Yönetici', null));
+        c.append(editRow(s.lead, t('team.lead'), null));
         s.roles.forEach((r, i) => c.append(editRow(r, r.name, () => { s.roles.splice(i, 1); reopenDrawer(); })));
       } else {
-        const lead = el('div', `sg-row lead ${s.lead.agent}`); lead.append(el('i', `dot ${s.lead.agent}`), el('b', '', 'Yönetici'), el('span', '', pickLine(s.lead.agent, s.lead.model, s.lead.effort)));
+        const lead = el('div', `sg-row lead ${s.lead.agent}`); lead.append(el('i', `dot ${s.lead.agent}`), el('b', '', t('team.lead')), el('span', '', pickLine(s.lead.agent, s.lead.model, s.lead.effort)));
         c.append(lead);
-        if (!s.roles.length) c.append(el('p', 'muted small', 'Ekip önerilmedi · yönetici işi tek başına yapar.'));
+        if (!s.roles.length) c.append(el('p', 'muted small', t('suggest.noTeam')));
         for (const r of s.roles) {
           const row = el('div', `sg-row ${r.agent}`);
           row.append(el('i', `dot ${r.agent}`), el('b', '', r.name), el('span', '', pickLine(r.agent, r.model, r.effort)));
@@ -662,20 +669,20 @@ function suggestBlock(ctx: SuggestCtx) {
       }
       if (s.summary) c.append(el('p', 'muted small', s.summary));
       const acts = el('div', 'opts');
-      const use = el('button', 'primary', 'Kaydet · ekiple çalış');
+      const use = el('button', 'primary', t('suggest.use'));
       use.onclick = () => { advice.delete(ctx.key); cardEditing = null; ctx.apply(s); };
-      const edit = el('button', '', editing ? '✓ Düzenlemeyi bitir' : '⚙ Düzenle');
-      edit.title = 'Uygulamadan önce ajan, model, efor ve rol adlarını değiştir';
+      const edit = el('button', '', editing ? t('suggest.doneEditing') : t('suggest.edit'));
+      edit.title = t('suggest.editTip');
       edit.onclick = () => { cardEditing = editing ? null : `${ctx.key}:${slot}`; reopenDrawer(); };
       acts.append(use, edit);
       c.append(acts);
       return c;
     };
-    if (state.primary) wrap.append(card(state.primary, state.alternative ? 'ÖNERİ 1' : 'ÖNERİ', 'p'));
-    if (state.alternative) wrap.append(card(state.alternative, 'ÖNERİ 2 · İKİNCİ GÖRÜŞ', 'a'));
-    if (state.alternative) wrap.append(el('p', `small ${state.same ? 'good' : 'muted'}`, state.same ? '✓ İki model aynı ekibi önerdi.' : 'İki öneri farklı; esas olan 1. öneri, ama istediğini uygulayabilirsin.'));
+    if (state.primary) wrap.append(card(state.primary, state.alternative ? t('suggest.cap1') : t('suggest.cap'), 'p'));
+    if (state.alternative) wrap.append(card(state.alternative, t('suggest.cap2'), 'a'));
+    if (state.alternative) wrap.append(el('p', `small ${state.same ? 'good' : 'muted'}`, state.same ? t('suggest.same') : t('suggest.differ')));
     if (state.errors.length) wrap.append(el('p', 'muted small', state.errors.join(' · ')));
-    const close = el('button', 'link-btn', 'Öneriyi kapat'); close.onclick = () => { advice.delete(ctx.key); reopenDrawer(); };
+    const close = el('button', 'link-btn', t('suggest.close')); close.onclick = () => { advice.delete(ctx.key); reopenDrawer(); };
     wrap.append(close);
   }
   go.onclick = async () => {
@@ -694,10 +701,10 @@ interface LeadCtx { value: Pick3; save: (p: Pick3) => void }
 function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) => void, suggest?: SuggestCtx, lead?: LeadCtx) {
   const roles: Role[] = (it.team?.roles ?? []).map((r) => ({ ...r }));
   const sec = el('section', 'pick team');
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', 'EKİP'));
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('team.cap')));
   h.append(el('span', 'muted small', roles.length
-    ? `${AGENT_NAME[it.agentEffective]} yönetir, işleri rollere dağıtır`
-    : 'Ekip yok · iş tek ajanla çalışır. Rol eklersen bu işin ajanı yönetici olur.'));
+    ? t('team.leads', { agent: AGENT_NAME[it.agentEffective] })
+    : t('team.none')));
   sec.append(h);
   if (lead) {
     // what will run, in one line: the guarantee the user asked for
@@ -705,16 +712,16 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
     const leadName = pickLine(v.agent, v.model ?? defaultModel(v.agent)?.id ?? null, v.effort ?? defaultEffort);
     const sum = el('div', `team-sum ${roles.length ? 'ok' : 'warn'}`);
     sum.append(roles.length
-      ? el('span', '', `✓ Bu iş ekiple çalışır · Yönetici: ${leadName} · ${roles.length} rol`)
-      : el('span', '', 'Henüz rol yok · rol ekle ya da ✨ ile öner. Rol olmadan iş yalnız yöneticiyle çalışır.'));
+      ? el('span', '', tp('team.summaryOk', roles.length, { lead: leadName }))
+      : el('span', '', t('team.summaryNone')));
     sec.append(sum);
   }
   if (editable && suggest) sec.append(suggestBlock(suggest));
   if (lead) {
     const x: Pick3 = { ...lead.value };
-    const row = editRow(x, 'Yönetici', null, () => lead.save(x));
+    const row = editRow(x, t('team.lead'), null, () => lead.save(x));
     row.classList.add('lead-row');
-    row.title = 'Yönetici işi planlar, rollere dağıtır ve birleştirir';
+    row.title = t('team.leadTip');
     if (!editable) row.querySelectorAll<HTMLSelectElement | HTMLButtonElement>('select, button').forEach((n) => (n.disabled = true));
     sec.append(row);
   }
@@ -723,8 +730,8 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
   const list = el('div', 'role-list');
   roles.forEach((r, i) => {
     const row = el('div', `role ${r.agent}`);
-    const name = el('input', 'role-name'); name.value = r.name; name.placeholder = 'Rol adı'; name.maxLength = 40;
-    name.title = 'Yönetici işi bu ada göre verir: "Tasarım", "Testler", "Belgeler"…';
+    const name = el('input', 'role-name'); name.value = r.name; name.placeholder = t('team.roleName'); name.maxLength = 40;
+    name.title = t('team.roleNameTip');
     name.onchange = () => { const v = name.value.trim(); if (v && v !== r.name) { roles[i] = { ...r, name: v }; void save(roles); } else name.value = r.name; };
     name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
     const agents = agentSeg(r.agent, (a) => { roles[i] = { ...r, agent: a, model: null, effort: null }; void save(roles); });
@@ -734,7 +741,7 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
       roles[i] = { ...r, model: m, effort: r.effort && info?.efforts.includes(r.effort) ? r.effort : null }; void save(roles);
     });
     const effort = effortSelect(modelEfforts(r.agent, r.model), r.effort, (e) => { roles[i] = { ...r, effort: e }; void save(roles); });
-    const x = el('button', 'icon-btn', '✕'); x.title = 'Rolü çıkar';
+    const x = el('button', 'icon-btn', '✕'); x.title = t('team.removeRole');
     x.onclick = () => { roles.splice(i, 1); void save(roles); };
     row.append(name, agents, model, effort, x);
     if (!editable) row.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button').forEach((n) => (n.disabled = true));
@@ -744,16 +751,16 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
 
   if (editable) {
     const bar = el('div', 'opts');
-    const add = el('button', '', '＋ Rol ekle');
+    const add = el('button', '', t('team.addRole'));
     add.onclick = () => {
       // Mixing agents is the point: a new teammate is the other agent by default.
       const other: Agent = otherAgent(it.agentEffective);
-      let n = roles.length + 1; while (roles.some((r) => r.name === `Rol ${n}`)) n++;
-      void save([...roles, { name: `Rol ${n}`, agent: other, model: null, effort: null }]);
+      let n = roles.length + 1; while (roles.some((r) => r.name === t('team.defaultRole', { n }))) n++;
+      void save([...roles, { name: t('team.defaultRole', { n }), agent: other, model: null, effort: null }]);
     };
     bar.append(add);
     if (roles.length) {
-      const keep = el('button', '', 'Şablon olarak kaydet…');
+      const keep = el('button', '', t('team.saveTemplate'));
       keep.onclick = () => showSaveTemplate(roles);
       bar.append(keep);
     }
@@ -763,15 +770,15 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
     const fill = () => {
       tpl.replaceChildren();
       if (!templates?.length) return;
-      tpl.append(el('span', 'muted small', 'Şablonlar:'));
-      for (const t of templates) {
+      tpl.append(el('span', 'muted small', t('team.templates')));
+      for (const tm of templates) {
         const chip = el('span', 'tpl');
-        const use = el('button', 'tpl-use', t.name);
-        use.title = t.roles.map((r) => `${r.name} · ${AGENT_NAME[r.agent] ?? r.agent}${r.model ? ' · ' + r.model : ''}`).join('\n');
-        use.onclick = () => void save(t.roles.map((r) => ({ ...r })));
-        const del = el('button', 'tpl-del', '✕'); del.title = `"${t.name}" şablonunu sil`;
+        const use = el('button', 'tpl-use', tm.name);
+        use.title = tm.roles.map((r) => `${r.name} · ${AGENT_NAME[r.agent] ?? r.agent}${r.model ? ' · ' + r.model : ''}`).join('\n');
+        use.onclick = () => void save(tm.roles.map((r) => ({ ...r })));
+        const del = el('button', 'tpl-del', '✕'); del.title = t('team.deleteTemplate', { name: tm.name });
         del.onclick = async () => {
-          try { templates = await invoke<Template[]>('delete_team_template', { dir, name: t.name }); } catch (e) { toast(String(e)); return; }
+          try { templates = await invoke<Template[]>('delete_team_template', { dir, name: tm.name }); } catch (e) { toast(String(e)); return; }
           fill();
         };
         chip.append(use, del); tpl.append(chip);
@@ -785,31 +792,31 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
 }
 
 function showSaveTemplate(roles: Role[]) {
-  const input = el('input', 'dlg-input'); input.placeholder = 'Şablon adı, ör. "Web ekibi"'; input.maxLength = 40;
-  const ok = el('button', 'primary', 'Kaydet');
+  const input = el('input', 'dlg-input'); input.placeholder = t('team.templateName'); input.maxLength = 40;
+  const ok = el('button', 'primary', t('common.save'));
   ok.onclick = async () => {
     const name = input.value.trim();
     if (!name) { input.focus(); return; }
     try { templates = await invoke<Template[]>('save_team_template', { dir, name, roles }); } catch (e) { toast(String(e)); return; }
-    closeDialog(); toast(`"${name}" şablonu kaydedildi`); reopenDrawer();
+    closeDialog(); toast(t('team.templateSaved', { name })); reopenDrawer();
   };
   input.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); };
-  openDialog('Ekibi şablon olarak kaydet', 'Kayıtlı şablonu başka işlere tek tıkla verebilirsin. Aynı adla kaydedersen eskisinin yerine geçer.', [input], [ok]);
+  openDialog(t('team.saveTemplateTitle'), t('team.saveTemplateSub'), [input], [ok]);
   input.focus();
 }
 
 /** EKLER section: the job's attachments with remove buttons, "Ek ekle…" and a drop hint. */
 function attachmentSection(it: Item, editable: boolean) {
   const sec = el('section', 'pick attachments');
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', 'EKLER'));
-  h.append(el('span', 'muted small', editable ? 'Görsel, PDF ya da herhangi bir dosya · pencereye sürükleyip bu panele bırakabilirsin' : 'Ek, iş beklerken eklenir'));
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('att.cap')));
+  h.append(el('span', 'muted small', editable ? t('att.hint') : t('att.hintLocked')));
   const list = el('div', 'att-list');
   for (const name of it.attachments) {
     const row = el('div', 'att');
-    const ext = name.includes('.') ? (name.split('.').pop() ?? '').slice(0, 4).toUpperCase() : 'DOSYA';
+    const ext = name.includes('.') ? (name.split('.').pop() ?? '').slice(0, 4).toUpperCase() : t('att.fileExt');
     row.append(el('span', 'att-ext', ext), el('span', 'att-name ellipsis', name));
     if (editable) {
-      const x = el('button', 'icon-btn', '✕'); x.title = 'Eki çıkar';
+      const x = el('button', 'icon-btn', '✕'); x.title = t('att.remove');
       x.onclick = async () => {
         try { await invoke('remove_attachment', { dir, id: it.id, name }); } catch (e) { toast(String(e)); return; }
         lastRowsKey = ''; await refresh(); reopenDrawer();
@@ -820,10 +827,10 @@ function attachmentSection(it: Item, editable: boolean) {
   }
   sec.append(h);
   if (it.attachments.length) sec.append(list);
-  else if (!editable) sec.append(el('p', 'muted small', 'Ek yok.'));
+  else if (!editable) sec.append(el('p', 'muted small', t('att.none')));
   if (editable) {
-    sec.append(dropZone('Fotoğraf, metin, PDF, ses… buraya sürükle-bırak; işin eki olur.', async () => {
-      const picked = await open({ multiple: true, title: `“${it.title}” işine ek` });
+    sec.append(dropZone(t('att.dropHint'), async () => {
+      const picked = await open({ multiple: true, title: t('att.pickTitle', { title: it.title }) });
       await attachPaths(it, Array.isArray(picked) ? picked : picked ? [picked] : []);
     }));
   }
@@ -833,30 +840,32 @@ function attachmentSection(it: Item, editable: boolean) {
 // ---------------------------------------------------------------- version snapshots
 interface Snap { commit: string; parent: string; jobId: string; kind: string; at: string; title: string; files: number }
 interface Change { status: string; path: string }
-const SNAP_LABEL: Record<string, string> = { before: 'Başlamadan önce', after: 'Bittikten sonra', 'before-restore': 'Geri dönmeden önce' };
+const SNAP_LABEL: Record<string, string> = {
+  get before() { return t('snap.kind.before'); }, get after() { return t('snap.kind.after'); }, get 'before-restore'() { return t('snap.kind.beforeRestore'); },
+};
 
 function snapshotSection(it: Item) {
   const sec = el('section', 'pick snaps');
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', 'SÜRÜMLER'), el('span', 'muted small', 'çalışma klasörünün iş başlarken ve bitince alınan kopyaları'));
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('snap.cap')), el('span', 'muted small', t('snap.hint')));
   const list = el('div', 'att-list');
   sec.append(h, list);
   invoke<Snap[]>('job_snapshots', { dir, id: it.id }).then((snaps) => {
     if (drawerId !== it.id) return;
-    if (!snaps.length) { list.append(el('p', 'muted small', 'Henüz sürüm yok · iş başlarken ve bitince kaydedilir.')); return; }
+    if (!snaps.length) { list.append(el('p', 'muted small', t('snap.none'))); return; }
     for (const s of snaps) {
       const row = el('div', 'snap');
       const line = el('div', 'snap-line');
       const when = el('span', 'muted small', s.at.slice(11, 16)); when.title = s.at;
-      line.append(el('strong', 'snap-kind', SNAP_LABEL[s.kind] ?? s.kind), when, el('span', 'muted small grow', `${s.files} dosya değişti`));
+      line.append(el('strong', 'snap-kind', SNAP_LABEL[s.kind] ?? s.kind), when, el('span', 'muted small grow', tp('snap.filesChanged', s.files)));
       const changed = el('div', 'snap-changes'); changed.hidden = true;
-      const show = el('button', 'link-btn', 'Değişenler');
+      const show = el('button', 'link-btn', t('snap.changes'));
       show.onclick = () => {
         changed.hidden = !changed.hidden;
         if (changed.hidden || changed.childElementCount) return;
-        changed.append(el('span', 'muted small', 'okunuyor…'));
+        changed.append(el('span', 'muted small', t('common.reading')));
         invoke<Change[]>('snapshot_changes', { dir, id: it.id, from: s.parent, to: s.commit }).then((cs) => {
           changed.replaceChildren();
-          if (!cs.length) changed.append(el('span', 'muted small', 'Dosya değişmedi.'));
+          if (!cs.length) changed.append(el('span', 'muted small', t('snap.noChange')));
           for (const c of cs) {
             const r = el('div', 'snap-file');
             r.append(el('span', `snap-st ${c.status === 'A' ? 'ok' : c.status === 'D' ? 'bad' : 'acc'}`, c.status), el('code', 'ellipsis', c.path));
@@ -864,20 +873,20 @@ function snapshotSection(it: Item) {
           }
         }).catch((e) => { changed.replaceChildren(el('span', 'muted small', String(e))); });
       };
-      const out = el('button', 'link-btn', 'Ayrı klasöre çıkar');
+      const out = el('button', 'link-btn', t('snap.export'));
       out.onclick = () => {
         out.disabled = true;
-        invoke<string>('export_snapshot', { dir, id: it.id, commit: s.commit }).then((p) => toast(`Çıkarıldı: ${p}`)).catch((e) => toast(String(e))).finally(() => (out.disabled = false));
+        invoke<string>('export_snapshot', { dir, id: it.id, commit: s.commit }).then((p) => toast(t('snap.exported', { path: p }))).catch((e) => toast(String(e))).finally(() => (out.disabled = false));
       };
-      const back = el('button', 'link-btn', 'Bu sürüme dön');
-      if (it.state === 'running') { back.disabled = true; back.title = 'İş çalışırken sürüme dönülmez'; }
+      const back = el('button', 'link-btn', t('snap.restore'));
+      if (it.state === 'running') { back.disabled = true; back.title = t('snap.restoreBusy'); }
       back.onclick = () => {
-        const ok = el('button', 'primary', 'Bu sürüme dön');
+        const ok = el('button', 'primary', t('snap.restore'));
         ok.onclick = async () => {
           try { await invoke('restore_snapshot', { dir, id: it.id, commit: s.commit }); } catch (e) { closeDialog(); toast(String(e)); return; }
-          closeDialog(); toast('Klasör o sürüme döndü · önceki hâli de sürümlerde'); reopenDrawer();
+          closeDialog(); toast(t('snap.restored')); reopenDrawer();
         };
-        openDialog('Bu sürüme dön', `“${SNAP_LABEL[s.kind] ?? s.kind}” (${s.at.slice(0, 16)}) hâline dönülecek. Şu anki hâl önce “Geri dönmeden önce” olarak kaydedilir; istersen ona da dönebilirsin. Sürümde olmayan dosyalar silinir, node_modules gibi atlanan klasörlere dokunulmaz.`, [], [ok]);
+        openDialog(t('snap.restore'), t('snap.restoreBody', { kind: SNAP_LABEL[s.kind] ?? s.kind, at: s.at.slice(0, 16), prev: SNAP_LABEL['before-restore'] }), [], [ok]);
       };
       const acts = el('div', 'snap-acts'); acts.append(show, out, back);
       row.append(line, acts, changed); list.append(row);
@@ -899,10 +908,10 @@ interface JobReport { id: string; title: string; wall_secs: number | null; idle_
 
 function dur(secs: number): string {
   const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
-  return h ? `${h} sa ${m} dk` : m ? `${m} dk` : `${secs} sn`;
+  return h ? t('time.hm', { h, m }) : m ? t('time.m', { m }) : t('time.s', { s: secs });
 }
 function tok(n: number): string {
-  return n >= 1e6 ? `${(n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} M` : n >= 1000 ? `${Math.round(n / 1000)} B` : String(n);
+  return n >= 1e6 ? t('unit.million', { n: (n / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 }) }) : n >= 1000 ? t('unit.thousand', { n: Math.round(n / 1000) }) : String(n);
 }
 const tokTotal = (t: Tokens) => t.input + t.cached + t.output;
 /** Percentage points a quota window moved; null when it reset in between or was not seen. */
@@ -915,11 +924,11 @@ function moved(w: Window2): number | null {
 /** ÖZET section: how long the job took, what each agent used, and a timeline of the runs. */
 function reportSection(it: Item) {
   const sec = el('section', 'pick report');
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', 'ÖZET'), el('span', 'muted small', 'günlüklerden okunuyor…'));
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('report.cap')), el('span', 'muted small', t('report.reading')));
   sec.append(h);
   invoke<JobReport>('job_report', { dir, id: it.id }).then((r) => {
     if (drawerId !== it.id) return;
-    h.lastElementChild!.textContent = 'süre, token ve kota · günlüklerden';
+    h.lastElementChild!.textContent = t('report.hint');
     const tiles = el('div', 'tiles');
     const tile = (label: string, value: string, sub?: string) => {
       const t = el('div', 'tile'); t.append(el('span', 'cap', label), el('strong', '', value)); if (sub) t.append(el('span', 'muted small', sub)); tiles.append(t);
@@ -927,23 +936,23 @@ function reportSection(it: Item) {
     const total = r.totals.reduce((s, t) => s + tokTotal(t.tokens), 0);
     const t0 = r.runs.find((x) => x.started)?.started;
     const span = t0 && it.ended ? `${hhmm(new Date(t0))} → ${it.ended.slice(11, 16)}` : undefined;
-    tile('Toplam süre', r.wall_secs !== null ? dur(r.wall_secs) : '—',
-      r.idle_secs >= 120 && r.wall_secs !== null ? `${dur(r.wall_secs - r.idle_secs)} çalışma · ${dur(r.idle_secs)} kota beklemesi` : span);
-    tile('Ajanların çalışması', dur(r.work_secs), r.wall_secs ? `süreden ${(r.work_secs / Math.max(1, r.wall_secs)).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} kat` : undefined);
-    tile('Aynı anda', r.peak_parallel > 1 ? `${r.peak_parallel} ajan` : 'tek ajan', 'en kalabalık an');
-    tile('Token', tok(total), 'önbellek dahil');
+    tile(t('report.total'), r.wall_secs !== null ? dur(r.wall_secs) : '—',
+      r.idle_secs >= 120 && r.wall_secs !== null ? t('report.workAndIdle', { work: dur(r.wall_secs - r.idle_secs), idle: dur(r.idle_secs) }) : span);
+    tile(t('report.agentWork'), dur(r.work_secs), r.wall_secs ? t('report.timesWall', { x: (r.work_secs / Math.max(1, r.wall_secs)).toLocaleString(locale(), { maximumFractionDigits: 1 }) }) : undefined);
+    tile(t('report.parallel'), r.peak_parallel > 1 ? tp('report.nAgents', r.peak_parallel) : t('report.oneAgent'), t('report.peak'));
+    tile(t('report.tokens'), tok(total), t('report.incCache'));
     sec.append(tiles);
 
-    for (const t of r.totals) {
-      const row = el('div', `agent-sum ${t.agent}`);
-      const head = el('div', 'agent-sum-head'); head.append(el('i', `dot ${t.agent}`), el('strong', '', AGENT_NAME[t.agent]), el('span', 'muted small', `${t.runs} çalışma · ${dur(t.secs)}`));
-      const parts: string[] = [`${tok(tokTotal(t.tokens))} token (yeni ${tok(t.tokens.input)} · önbellek ${tok(t.tokens.cached)} · çıktı ${tok(t.tokens.output)})`];
-      const five = moved(t.five_hour), week = moved(t.week);
-      if (five !== null) parts.push(`5 saatlik kota +${five} puan (%${Math.round(t.five_hour.first!.percent)} → %${Math.round(t.five_hour.last!.percent)})`);
-      else if (t.five_hour.first) parts.push('5 saatlik kota arada yenilendi');
-      if (week !== null) parts.push(`haftalık kota +${week} puan`);
-      if (t.images) parts.push(`${t.images} görsel üretildi`);
-      if (t.cost_usd !== null) parts.push(`liste fiyatıyla ≈ $${t.cost_usd.toFixed(2)} (abonelikte ayrıca ödenmez)`);
+    for (const tt of r.totals) {
+      const row = el('div', `agent-sum ${tt.agent}`);
+      const head = el('div', 'agent-sum-head'); head.append(el('i', `dot ${tt.agent}`), el('strong', '', AGENT_NAME[tt.agent]), el('span', 'muted small', tp('report.runsDur', tt.runs, { dur: dur(tt.secs) })));
+      const parts: string[] = [t('report.tokenLine', { total: tok(tokTotal(tt.tokens)), fresh: tok(tt.tokens.input), cached: tok(tt.tokens.cached), output: tok(tt.tokens.output) })];
+      const five = moved(tt.five_hour), week = moved(tt.week);
+      if (five !== null) parts.push(t('report.fiveMoved', { n: five, a: pctText(Math.round(tt.five_hour.first!.percent)), b: pctText(Math.round(tt.five_hour.last!.percent)) }));
+      else if (tt.five_hour.first) parts.push(t('report.fiveReset'));
+      if (week !== null) parts.push(t('report.weekMoved', { n: week }));
+      if (tt.images) parts.push(tp('report.imagesMade', tt.images));
+      if (tt.cost_usd !== null) parts.push(t('report.cost', { cost: `$${tt.cost_usd.toFixed(2)}` }));
       const ul = el('ul', 'agent-sum-list'); for (const p of parts) ul.append(el('li', '', p));
       row.append(head, ul); sec.append(row);
     }
@@ -956,20 +965,20 @@ function reportSection(it: Item) {
       const tl = el('div', 'timeline');
       for (const x of runs) {
         const line = el('div', 'tl-row');
-        const name = el('span', 'tl-name ellipsis', x.role ?? 'Yönetici'); name.title = x.role ?? 'İşin kendi ajanı (yönetici)';
+        const name = el('span', 'tl-name ellipsis', x.role ?? t('team.lead')); name.title = x.role ?? t('report.leadTip');
         const track = el('div', 'tl-track');
         const bar = el('i', `tl-bar ${x.agent}${x.ok && !x.last_text.startsWith('❌') ? '' : ' fail'}`);
         bar.style.left = `${((Date.parse(x.started!) - t0) / span) * 100}%`;
         bar.style.width = `${Math.max(0.8, ((Date.parse(x.ended!) - Date.parse(x.started!)) / span) * 100)}%`;
-        bar.title = `${x.role ?? 'Yönetici'} · ${AGENT_NAME[x.agent]}${x.model ? ' · ' + x.model : ''}\n${hhmm(new Date(x.started!))}–${hhmm(new Date(x.ended!))} · ${dur(x.secs)} · ${tok(tokTotal(x.tokens))} token${x.images ? ` · ${x.images} görsel` : ''}\n\n${x.last_text}`;
+        bar.title = `${x.role ?? t('team.lead')} · ${AGENT_NAME[x.agent]}${x.model ? ' · ' + x.model : ''}\n${t('report.barTip', { start: hhmm(new Date(x.started!)), end: hhmm(new Date(x.ended!)), dur: dur(x.secs), tokens: tok(tokTotal(x.tokens)) })}${x.images ? ` · ${tp('report.imagesCount', x.images)}` : ''}\n\n${x.last_text}`;
         track.append(bar);
         line.append(name, track, el('span', 'tl-dur', dur(x.secs)));
         tl.append(line);
       }
       const axis = el('div', 'tl-axis'); axis.append(el('span', '', hhmm(new Date(t0))), el('span', '', hhmm(new Date(t1))));
-      sec.append(el('span', 'cap tl-cap', 'ZAMAN ÇİZELGESİ · üstüne gelince ayrıntı'), tl, axis);
+      sec.append(el('span', 'cap tl-cap', t('report.timeline')), tl, axis);
     }
-  }).catch((e) => { h.lastElementChild!.textContent = `okunamadı: ${e}`; });
+  }).catch((e) => { h.lastElementChild!.textContent = t('report.unreadable', { err: String(e) }); });
   return sec;
 }
 
@@ -978,10 +987,10 @@ function reportSection(it: Item) {
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
 const IS_MAC = /Mac OS X|Macintosh/i.test(navigator.userAgent);
 function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
-  const b = el('button', 'mic', '🎤 Dikte');
+  const b = el('button', 'mic', t('dictate.btn'));
   b.title = IS_MAC
-    ? 'Sesle yaz: macOS Dikte açılır. Konuşman imlecin olduğu yere yazılır. Dikte kapalıysa Sistem Ayarları › Klavye › Dikte bölümünden açılır.'
-    : 'Sesle yaz: Windows sesle yazma açılır (Win+H). Konuşman imlecin olduğu yere yazılır.';
+    ? t('dictate.tipMac')
+    : t('dictate.tipWin');
   b.hidden = !IS_WINDOWS && !IS_MAC;
   b.onclick = async () => {
     target.focus();
@@ -997,6 +1006,8 @@ let draft: Draft = (() => {
 })();
 let composerOpen = false;
 function keepDraft() { try { localStorage.setItem('dawnrun.draft', JSON.stringify(draft)); } catch { /* private mode */ } }
+/** Joins path parts with the separator the queue folder already uses (\ on Windows, / elsewhere). */
+const joinPath = (dir: string, ...parts: string[]) => { const sep = dir.includes('\\') ? '\\' : '/'; return [dir.replace(/[\\/]+$/, ''), ...parts].join(sep); };
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /** Dropped or picked files: with an empty prompt, the first text prompt file (.md/.txt/.docx) fills it;
@@ -1015,7 +1026,7 @@ async function addDraftFiles(paths: string[]) {
   }
   const fresh = rest.filter((p) => !draft.attachments.includes(p));
   draft.attachments.push(...fresh); keepDraft();
-  const parts = [filled ? `“${filled}” prompta yazıldı` : '', fresh.length ? `${fresh.length} dosya ek olarak eklendi` : ''].filter(Boolean);
+  const parts = [filled ? t('draft.filled', { name: filled }) : '', fresh.length ? tp('draft.filesAttached', fresh.length) : ''].filter(Boolean);
   if (parts.length) toast(parts.join(' · '));
   if (composerOpen) openComposer();
 }
@@ -1023,7 +1034,7 @@ async function addDraftFiles(paths: string[]) {
 /** A visible drop area; the whole panel takes drops, this just says so. */
 function dropZone(text: string, onPick: () => void) {
   const z = el('div', 'dropzone');
-  const b = el('button', '', '＋ Dosya seç…'); b.onclick = onPick;
+  const b = el('button', '', t('dz.pick')); b.onclick = onPick;
   z.append(el('span', 'dz-icon', '⤓'), el('span', 'dz-text', text), b);
   return z;
 }
@@ -1036,22 +1047,22 @@ function openComposer() {
   d.replaceChildren();
   const head = el('header', 'drawer-head');
   const top = el('div', 'drawer-top');
-  const close = el('button', 'icon-btn', '✕'); close.title = 'Kapat (Esc) · yazdıkların saklanır'; close.onclick = closeDrawer;
-  top.append(el('h2', '', 'Yeni iş'), close);
-  head.append(top, el('span', 'muted small', 'Promptu yaz ya da sesle anlat, dosya ve görselleri sürükle; iş sıraya eklenir.'));
+  const close = el('button', 'icon-btn', '✕'); close.title = t('composer.closeTip'); close.onclick = closeDrawer;
+  top.append(el('h2', '', t('composer.title')), close);
+  head.append(top, el('span', 'muted small', t('composer.sub')));
 
   const body = el('div', 'body');
-  const title = el('input', 'dlg-input title-input'); title.placeholder = 'Başlık (boş kalırsa ilk satırdan alınır)'; title.value = draft.title; title.maxLength = 90;
+  const title = el('input', 'dlg-input title-input'); title.placeholder = t('composer.titlePh'); title.value = draft.title; title.maxLength = 90;
   title.oninput = () => { draft.title = title.value; keepDraft(); };
   body.append(title);
 
   // prompt
   const ps = el('section', 'pick');
-  const ph = el('div', 'pick-head'); ph.append(el('span', 'cap', 'PROMPT'));
+  const ph = el('div', 'pick-head'); ph.append(el('span', 'cap', t('common.prompt')));
   const count = el('span', 'muted small'); ph.append(count);
   const ta = el('textarea', 'prompt-edit big'); ta.value = draft.prompt; ta.spellcheck = false;
-  ta.placeholder = 'Ajan ne yapsın? Hedefi, kuralları ve nasıl kontrol edeceğini yaz.\n\nGörsel yapıştırmak için Ctrl+V; dosyaları bu panele sürükle.';
-  const upd = () => { count.textContent = `${ta.value.length.toLocaleString('tr-TR')} karakter`; };
+  ta.placeholder = t('composer.promptPh');
+  const upd = () => { count.textContent = t('composer.chars', { n: ta.value.length.toLocaleString(locale()) }); };
   ta.oninput = () => { draft.prompt = ta.value; keepDraft(); upd(); }; upd();
   ta.onpaste = async (e) => {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
@@ -1059,14 +1070,14 @@ function openComposer() {
     e.preventDefault();
     const saved: string[] = [];
     for (const f of files) {
-      try { saved.push(await invoke<string>('save_pasted', { dir, name: f.name || 'gorsel.png', data: [...new Uint8Array(await f.arrayBuffer())] })); } catch (err) { toast(String(err)); }
+      try { saved.push(await invoke<string>('save_pasted', { dir, name: f.name || 'image.png', data: [...new Uint8Array(await f.arrayBuffer())] })); } catch (err) { toast(String(err)); }
     }
     void addDraftFiles(saved);
   };
   const tools = el('div', 'opts');
-  const fromFile = el('button', '', 'Dosyadan al…'); fromFile.title = 'Var olan .md / .txt / .docx / .pdf dosyalarını olduğu gibi sıraya ekle';
+  const fromFile = el('button', '', t('composer.fromFile')); fromFile.title = t('composer.fromFileTip');
   fromFile.onclick = async () => {
-    const picked = await open({ multiple: true, title: 'Sıraya iş ekle', filters: [{ name: 'Prompt (Markdown, metin, Word, PDF)', extensions: PROMPT_EXTS }] });
+    const picked = await open({ multiple: true, title: t('composer.pickTitle'), filters: [{ name: t('dialog.promptFilter'), extensions: PROMPT_EXTS }] });
     await addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
   };
   tools.append(dictateButton(ta), fromFile);
@@ -1075,30 +1086,30 @@ function openComposer() {
 
   // attachments
   const as = el('section', 'pick attachments');
-  const ah = el('div', 'pick-head'); ah.append(el('span', 'cap', 'EKLER'), el('span', 'muted small', 'Görsel, PDF, ses ya da herhangi bir dosya · sürükle-bırak ya da Ctrl+V'));
+  const ah = el('div', 'pick-head'); ah.append(el('span', 'cap', t('att.cap')), el('span', 'muted small', t('composer.attHint')));
   as.append(ah);
   if (draft.attachments.length) {
     const list = el('div', 'att-list');
     for (const p of draft.attachments) {
       const row = el('div', 'att');
       const name = baseName(p);
-      row.append(el('span', 'att-ext', name.includes('.') ? (name.split('.').pop() ?? '').slice(0, 4).toUpperCase() : 'DOSYA'), el('span', 'att-name ellipsis', name));
+      row.append(el('span', 'att-ext', name.includes('.') ? (name.split('.').pop() ?? '').slice(0, 4).toUpperCase() : t('att.fileExt')), el('span', 'att-name ellipsis', name));
       row.title = p;
-      const x = el('button', 'icon-btn', '✕'); x.title = 'Eki çıkar';
+      const x = el('button', 'icon-btn', '✕'); x.title = t('att.remove');
       x.onclick = () => { draft.attachments = draft.attachments.filter((a) => a !== p); keepDraft(); openComposer(); };
       row.append(x); list.append(row);
     }
     as.append(list);
   }
-  as.append(dropZone('Fotoğraf, metin, PDF, ses… buraya sürükle-bırak. Prompt boşsa .md / .txt / .docx dosyasının metni prompta yazılır.', async () => {
-    const picked = await open({ multiple: true, title: 'Yeni işe dosya ekle' });
+  as.append(dropZone(t('composer.dropHint'), async () => {
+    const picked = await open({ multiple: true, title: t('composer.attPickTitle') });
     await addDraftFiles(Array.isArray(picked) ? picked : picked ? [picked] : []);
   }));
   body.append(as);
 
   // agent: Codex or Claude alone (model, effort here), or a team (lead and roles in EKİP)
   const list = models?.[draft.agent] ?? [];
-  body.append(optionRow('AJAN', draft.team ? 'Ekip: yönetici işi rollere dağıtır' : 'İşi hangi yapay zekâ tek başına yapsın?', (o) => {
+  body.append(optionRow(t('agent.cap'), draft.team ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
       o.append(agentOpt(a, !draft.team && draft.agent === a, () => {
         if (!draft.team && draft.agent === a) return;
@@ -1106,7 +1117,7 @@ function openComposer() {
         draft.agent = a; draft.team = false; keepDraft(); openComposer();
       }));
     }
-    const team = opt('Ekip', draft.team, null, () => { if (!draft.team) { draft.team = true; keepDraft(); openComposer(); } }, 'Birden çok ajan: bir yönetici ve roller');
+    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
     team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
     o.append(team);
     if (draft.team) return;
@@ -1123,13 +1134,13 @@ function openComposer() {
     body.append(teamSection(fake, true, (roles) => { draft.roles = roles; keepDraft(); openComposer(); }, {
       key: 'draft',
       args: () => {
-        if (!draft.prompt.trim()) { toast('Önce promptu yaz.'); return null; }
+        if (!draft.prompt.trim()) { toast(t('composer.writePrompt')); return null; }
         return { id: null, prompt: draft.prompt, attachments: draft.attachments.map(baseName) };
       },
       apply: (s) => {
         draft.agent = s.lead.agent; draft.model = s.lead.model; draft.effort = s.lead.effort; draft.team = true;
         draft.roles = s.roles.map(({ name, agent, model, effort }) => ({ name, agent, model, effort }));
-        keepDraft(); openComposer(); toast('Ekip kaydedildi · iş bu ekiple oluşturulacak');
+        keepDraft(); openComposer(); toast(t('composer.teamSaved'));
       },
     }, {
       value: { agent: draft.agent, model: draft.model, effort: draft.effort },
@@ -1138,31 +1149,31 @@ function openComposer() {
   }
 
   // working folder
-  body.append(optionRow('ÇALIŞMA KLASÖRÜ', draft.cwd ? 'Seçtiğin klasör' : 'Seçmezsen iş kendi klasöründe çalışır', (o) => {
+  body.append(optionRow(t('folder.cap'), draft.cwd ? t('folder.chosen') : t('folder.default'), (o) => {
     o.classList.add('folder');
-    o.append(el('code', 'path', draft.cwd ?? `${dir}\\Projeler\\…`));
-    const pick = el('button', '', 'Seç…');
-    pick.onclick = async () => { const folder = await open({ directory: true, title: 'Çalışma klasörünü seç' }); if (typeof folder === 'string') { draft.cwd = folder; keepDraft(); openComposer(); } };
+    o.append(el('code', 'path', draft.cwd ?? joinPath(dir, 'Projects', '…')));
+    const pick = el('button', '', t('common.choose'));
+    pick.onclick = async () => { const folder = await open({ directory: true, title: t('folder.pickTitle') }); if (typeof folder === 'string') { draft.cwd = folder; keepDraft(); openComposer(); } };
     o.append(pick);
-    if (draft.cwd) { const reset = el('button', '', 'Varsayılan'); reset.onclick = () => { draft.cwd = null; keepDraft(); openComposer(); }; o.append(reset); }
+    if (draft.cwd) { const reset = el('button', '', t('common.default')); reset.onclick = () => { draft.cwd = null; keepDraft(); openComposer(); }; o.append(reset); }
   }));
 
   // actions
   const foot = el('footer', 'drawer-foot');
-  const clear = el('button', '', 'Temizle'); clear.title = 'Taslağı sil';
+  const clear = el('button', '', t('composer.clear')); clear.title = t('composer.clearTip');
   clear.onclick = () => { draft = emptyDraft(); keepDraft(); openComposer(); };
-  const add = el('button', 'primary', 'Sıraya ekle');
+  const add = el('button', 'primary', t('composer.addToQueue'));
   add.onclick = async () => {
-    if (!draft.prompt.trim()) { toast('Önce promptu yaz.'); ta.focus(); return; }
-    if (snap?.demo) { toast('Örnek veri kipinde iş oluşturulmaz.'); return; }
+    if (!draft.prompt.trim()) { toast(t('composer.writePrompt')); ta.focus(); return; }
+    if (snap?.demo) { toast(t('demo.noCreate')); return; }
     add.disabled = true;
     try {
       const job = { title: draft.title, prompt: draft.prompt, agent: draft.agent, model: draft.model, effort: draft.effort, cwd: draft.cwd, team: draft.team && draft.roles.length ? { roles: draft.roles } : null };
       await invoke<string>('create_job', { dir, job, attachments: draft.attachments });
     } catch (e) { toast(String(e)); add.disabled = false; return; }
-    const name = draft.title.trim() || 'Yeni iş';
+    const name = draft.title.trim() || t('composer.title');
     draft = emptyDraft(); keepDraft(); closeDrawer();
-    toast(`“${name}” sıraya eklendi`); lastRowsKey = ''; await refresh();
+    toast(t('composer.added', { name })); lastRowsKey = ''; await refresh();
   };
   foot.append(clear, el('span', 'grow'), add);
 
@@ -1183,7 +1194,7 @@ function optionRow(label: string, hint: string | null, build: (host: HTMLElement
 /** An agent choice; an agent switched off in Ayarlar is shown with "kapalı" and cannot be picked. */
 function agentOpt(a: Agent, selected: boolean, onPick: () => void) {
   const b = opt(AGENT_NAME[a], selected, a, onPick);
-  if (!isOn(a) && !selected) { b.classList.add('inactive'); b.onclick = null; b.title = OFF(a); b.append(el('span', 'soon', 'kapalı')); }
+  if (!isOn(a) && !selected) { b.classList.add('inactive'); b.onclick = null; b.title = OFF(a); b.append(el('span', 'soon', t('agent.off'))); }
   return b;
 }
 function opt(text: string, selected: boolean, agent: Agent | null, onPick: () => void, title?: string) {
@@ -1204,23 +1215,23 @@ function openDrawer(it: Item) {
   // header: title on its own, facts under it, last message in its own box
   const head = el('header', 'drawer-head');
   const top = el('div', 'drawer-top');
-  const close = el('button', 'icon-btn', '✕'); close.title = 'Kapat (Esc)'; close.onclick = closeDrawer;
+  const close = el('button', 'icon-btn', '✕'); close.title = t('common.closeEsc'); close.onclick = closeDrawer;
   top.append(el('h2', '', it.title), close);
   const meta = el('div', 'drawer-meta');
-  meta.append(stateBadge(it), modelChip(it), el('span', 'muted small', [it.file, it.runs ? `${it.runs} deneme${it.fails ? ` · ${it.fails} hata` : ''}` : ''].filter(Boolean).join(' · ')));
+  meta.append(stateBadge(it), modelChip(it), el('span', 'muted small', [it.file, it.runs ? `${tp('drawer.attempts', it.runs)}${it.fails ? ` · ${tp('drawer.failures', it.fails)}` : ''}` : ''].filter(Boolean).join(' · ')));
   const handed = handedText(it.handed_from);
-  if (handed) { const h = el('span', 'muted small', handed); h.title = 'Kota azalınca öbür ajana devredildi; yeni ajan dosyaların son halinden sürdü.'; meta.append(h); }
+  if (handed) { const h = el('span', 'muted small', handed); h.title = t('drawer.handedTip'); meta.append(h); }
   head.append(top, meta);
   const actions = drawerActions(it);
   if (actions) head.append(actions);
   if (it.result) {
     const box = el('div', `result ${it.state === 'failed' ? 'bad' : 'ok'}`);
-    box.append(el('span', 'cap', it.state === 'failed' ? 'Neden durdu' : 'Son mesaj'), el('p', '', it.result));
+    box.append(el('span', 'cap', it.state === 'failed' ? t('drawer.whyStopped') : t('drawer.lastMessage')), el('p', '', it.result));
     head.append(box);
   }
 
   const body = el('div', 'body');
-  if (!editable) body.append(el('div', 'note', it.state === 'running' ? 'İş çalışırken ayarları değiştirilemez.' : 'Bitmiş işin ayarları değiştirilemez.'));
+  if (!editable) body.append(el('div', 'note', it.state === 'running' ? t('drawer.lockedRunning') : t('drawer.lockedDone')));
   const finished = it.state === 'done' || it.state === 'failed';
   if (finished) body.append(reportSection(it), snapshotSection(it));
   body.append(promptSection(it), attachmentSection(it, editable));
@@ -1228,7 +1239,7 @@ function openDrawer(it: Item) {
 
   // agent: Codex or Claude alone, or a team (its lead is chosen inside EKİP)
   const inTeam = !!it.team?.roles.length || teamMode.has(it.id);
-  body.append(optionRow('AJAN', inTeam ? 'Ekip: yönetici işi rollere dağıtır' : 'İşi hangi yapay zekâ tek başına yapsın?', (o) => {
+  body.append(optionRow(t('agent.cap'), inTeam ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
       o.append(agentOpt(a, !inTeam && agent === a, () => {
         if (!editable || (!inTeam && agent === a)) return;
@@ -1238,12 +1249,12 @@ function openDrawer(it: Item) {
         void savePatch(it, { agent: a, model: same ? it.model : null, effort: same ? it.effort : null, team: null });
       }));
     }
-    const team = opt('Ekip', inTeam, null, () => {
+    const team = opt(t('agent.team'), inTeam, null, () => {
       if (!editable || inTeam) return;
       teamMode.add(it.id);
       const back = teamStash.get(it.id);
       if (back?.length) void savePatch(it, { team: { roles: back } }); else reopenDrawer();
-    }, 'Birden çok ajan: bir yönetici ve roller');
+    }, t('agent.teamTip'));
     team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
     o.append(team);
   }));
@@ -1254,12 +1265,12 @@ function openDrawer(it: Item) {
     const current = list.find((m) => m.id === it.model) ?? null;
     const fallback = defaultModel(agent) ?? null;
     const src = models ? (agent === 'codex' ? models.codexSource : models.claudeSource) : null;
-    const modelHint = !models ? 'Liste yükleniyor…'
-      : src === 'none' ? `${AGENT_NAME[agent]} listesi okunamadı`
-      : `${AGENT_NAME[agent]} listesi · ${list.length} model${src === 'live' ? ' · az önce güncellendi' : ''}`;
-    const modelSec = optionRow('MODEL', modelHint, (o) => {
-      o.append(opt(fallback ? `Varsayılan (${fallback.name})` : 'Varsayılan', !it.model, null, () => { if (editable && it.model) void savePatch(it, { model: null, effort: null }); },
-        "Model seçmezsen Claude'da Opus, Codex'te en yeni Sol kullanılır"));
+    const modelHint = !models ? t('model.loading')
+      : src === 'none' ? t('model.listFailed', { agent: AGENT_NAME[agent] })
+      : `${tp('model.listInfo', list.length, { agent: AGENT_NAME[agent] })}${src === 'live' ? t('model.justUpdated') : ''}`;
+    const modelSec = optionRow(t('model.cap'), modelHint, (o) => {
+      o.append(opt(fallback ? t('common.defaultNamed', { name: fallback.name }) : t('common.default'), !it.model, null, () => { if (editable && it.model) void savePatch(it, { model: null, effort: null }); },
+        t('model.defaultTip')));
       for (const m of list) {
         o.append(opt(m.name, it.model === m.id, agent, () => {
           if (!editable || it.model === m.id) return;
@@ -1267,24 +1278,24 @@ function openDrawer(it: Item) {
           void savePatch(it, { model: m.id, effort });
         }, m.description));
       }
-      if (it.model && !current && models) o.append(opt(`${it.model} (dosyadan)`, true, agent, () => {}, 'Dosyada yazan model listede yok'));
+      if (it.model && !current && models) o.append(opt(t('common.fromFile', { v: it.model }), true, agent, () => {}, t('model.notInList')));
     });
     // ↻ fetches both lists live again (new models show up here)
-    const reload = el('button', 'link-btn', '↻ yenile');
-    reload.title = "Model listelerini Codex ve Claude'dan yeniden oku";
-    reload.onclick = () => { reload.textContent = 'okunuyor…'; void loadModels(true); };
+    const reload = el('button', 'link-btn', t('model.reload'));
+    reload.title = t('model.reloadTip');
+    reload.onclick = () => { reload.textContent = t('common.reading'); void loadModels(true); };
     modelSec.querySelector('.pick-head')?.append(reload);
     body.append(modelSec);
-    const desc = current?.description || (it.model ? '' : fallback ? `Varsayılan: ${fallback.name} — ${fallback.description}` : '');
+    const desc = current?.description || (it.model ? '' : fallback ? t('model.defaultDesc', { name: fallback.name, desc: fallback.description }) : '');
     if (desc) body.append(el('p', 'pick-desc', desc));
 
     // effort
     const efforts = current?.efforts ?? fallback?.efforts ?? [];
     const defEffort = efforts.includes(defaultEffort) || !efforts.length ? defaultEffort : current?.defaultEffort ?? null;
-    body.append(optionRow('EFOR', 'Ne kadar düşünsün? Yüksek efor daha iyi ama daha çok kota harcar.', (o) => {
-      o.append(opt(defEffort ? `Varsayılan (${EFFORT_NAME[defEffort] ?? defEffort})` : 'Varsayılan', !it.effort, null, () => { if (editable && it.effort) void savePatch(it, { effort: null }); }));
+    body.append(optionRow(t('effort.cap'), t('effort.hint'), (o) => {
+      o.append(opt(defEffort ? t('common.defaultNamed', { name: EFFORT_NAME[defEffort] ?? defEffort }) : t('common.default'), !it.effort, null, () => { if (editable && it.effort) void savePatch(it, { effort: null }); }));
       for (const e of efforts) o.append(opt(EFFORT_NAME[e] ?? e, it.effort === e, agent, () => { if (editable && it.effort !== e) void savePatch(it, { effort: e }); }, e));
-      if (it.effort && !efforts.includes(it.effort)) o.append(opt(`${it.effort} (dosyadan)`, true, agent, () => {}));
+      if (it.effort && !efforts.includes(it.effort)) o.append(opt(t('common.fromFile', { v: it.effort }), true, agent, () => {}));
     }));
   } else {
     body.append(teamSection(it, editable, undefined, {
@@ -1294,7 +1305,7 @@ function openDrawer(it: Item) {
         const roles = s.roles.map(({ name, agent, model, effort }) => ({ name, agent, model, effort }));
         teamMode.add(it.id);
         void savePatch(it, { agent: s.lead.agent, model: s.lead.model, effort: s.lead.effort, team: roles.length ? { roles } : null })
-          .then(() => toast(roles.length ? 'Ekip kaydedildi · iş bu ekiple çalışacak' : 'Kaydedildi · öneride rol yok, iş yöneticiyle çalışacak'));
+          .then(() => toast(roles.length ? t('team.savedRun') : t('team.savedNoRoles')));
       },
     }, {
       value: { agent, model: it.model, effort: it.effort },
@@ -1303,25 +1314,25 @@ function openDrawer(it: Item) {
   }
 
   // working folder
-  body.append(optionRow('ÇALIŞMA KLASÖRÜ', it.cwd ? 'Seçtiğin klasör' : 'Seçmezsen iş kendi klasöründe çalışır', (o) => {
+  body.append(optionRow(t('folder.cap'), it.cwd ? t('folder.chosen') : t('folder.default'), (o) => {
     o.classList.add('folder');
     o.append(el('code', 'path', it.cwd ?? it.workDir));
-    const pick = el('button', '', 'Seç…');
+    const pick = el('button', '', t('common.choose'));
     pick.onclick = async () => {
       if (!editable) return;
-      const folder = await open({ directory: true, title: 'Çalışma klasörünü seç' });
+      const folder = await open({ directory: true, title: t('folder.pickTitle') });
       if (typeof folder === 'string') void savePatch(it, { cwd: folder });
     };
     o.append(pick);
-    if (it.cwd) { const reset = el('button', '', 'Varsayılan'); reset.onclick = () => { if (editable) void savePatch(it, { cwd: null }); }; o.append(reset); }
+    if (it.cwd) { const reset = el('button', '', t('common.default')); reset.onclick = () => { if (editable) void savePatch(it, { cwd: null }); }; o.append(reset); }
   }));
 
   // facts
   const facts = el('section', 'facts');
   const fact = (label: string, value: string) => { const f = el('div', 'field'); f.append(el('span', '', label), el('code', '', value)); facts.append(f); };
-  fact('Dosya', it.file);
-  if (it.thread) fact('Sohbet', it.thread);
-  if (it.added) fact('Eklendi', it.added);
+  fact(t('fact.file'), it.file);
+  if (it.thread) fact(t('fact.thread'), it.thread);
+  if (it.added) fact(t('fact.added'), it.added);
   body.append(facts);
 
   if (!editable) body.querySelectorAll<HTMLButtonElement>('.opts button').forEach((b) => (b.disabled = true));
@@ -1346,7 +1357,7 @@ function openDialog(title: string, sub: string, body: Node[], actions: HTMLButto
   const box = el('div', 'box');
   box.append(el('h3', '', title), el('div', 'sub', sub), ...body);
   const act = el('div', 'actions');
-  const cancel = el('button', '', 'Vazgeç'); cancel.onclick = closeDialog;
+  const cancel = el('button', '', t('common.cancel')); cancel.onclick = closeDialog;
   act.append(cancel, ...actions); box.append(act);
   dlg.append(box); dlg.hidden = false;
   dlg.onclick = (e) => { if (e.target === dlg) closeDialog(); };
@@ -1362,17 +1373,17 @@ function facts(rows: [string, string, string?][]) {
 }
 function quotaFact(a: Agent): [string, string, string?] {
   const q = snap?.quota[a];
-  if (!q || q.fiveHour.left === null) return [`${AGENT_NAME[a]} kotası`, 'okunamadı — iş başlarken yeniden denenir'];
+  if (!q || q.fiveHour.left === null) return [t('quota.of', { agent: AGENT_NAME[a] }), t('quota.unreadable')];
   const left = Math.round(q.fiveHour.left), wk = q.weekly.left === null ? null : Math.round(q.weekly.left);
   const d = toDate(q.fiveHour.resets);
-  const text = `5 saatlik %${100 - left} dolu${wk !== null ? ` · haftalık %${100 - wk} dolu` : ''}${left <= 10 && d ? ` · ${hhmm(d)}'te yenilenir` : ''}`;
-  return [`${AGENT_NAME[a]} kotası`, text, left <= 10 || (wk !== null && wk <= 5) ? 'lvl-warn' : undefined];
+  const text = `${t('quota.fiveFull', { p: pctText(100 - left) })}${wk !== null ? t('quota.weekFull', { p: pctText(100 - wk) }) : ''}${left <= 10 && d ? t('quota.renewsAt', { t: hhmm(d) }) : ''}`;
+  return [t('quota.of', { agent: AGENT_NAME[a] }), text, left <= 10 || (wk !== null && wk <= 5) ? 'lvl-warn' : undefined];
 }
 async function startQueue(parallel: number, agent: Agent | null, ids: string[]) {
   closeDialog();
   try {
     await invoke('start_queue', { dir, parallel, agent, ids });
-    toast('Sıra başladı · pencereyi kapatsan da arka planda sürer');
+    toast(t('queue.started'));
     window.setTimeout(refresh, 1500);
   } catch (e) { toast(String(e)); }
 }
@@ -1381,7 +1392,7 @@ async function startQueue(parallel: number, agent: Agent | null, ids: string[]) 
 interface AgentSettings { enabled: boolean; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
 interface Settings {
   general: { parallel: number; keepAwake: boolean };
-  appearance: { theme: ThemeChoice; language: 'tr' | 'en' };
+  appearance: { theme: ThemeChoice; language: 'system' | Lang };
   agents: Record<Agent, AgentSettings>;
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
   planner: { switchBelowLeft: number };
@@ -1390,7 +1401,7 @@ const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, minLeft5h
 function defaultSettings(): Settings {
   return {
     general: { parallel: 1, keepAwake: true },
-    appearance: { theme: storedTheme(), language: 'tr' },
+    appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true) },
     team: { roleBlockUsed: 99, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
     planner: { switchBelowLeft: 25 },
@@ -1416,7 +1427,7 @@ function numBox(value: number, min: number, max: number, onChange: (v: number) =
   const i = el('input', 'dlg-input num-input'); i.type = 'number'; i.min = String(min); i.max = String(max); i.step = '1';
   i.value = String(value); i.disabled = disabled;
   i.onchange = () => { const v = Math.max(min, Math.min(max, Math.round(Number(i.value) || 0))); i.value = String(v); onChange(v); };
-  // "%10" reads with the sign first in Turkish; a count reads "4 üye"
+  // "%10" reads with the sign first in Turkish; a count reads "4 members"
   if (unit === '%') w.append(el('span', 'unit', unit), i); else w.append(i, el('span', 'unit', unit));
   return w;
 }
@@ -1425,14 +1436,14 @@ function setLine(label: string, tip: string, control: HTMLElement, later = false
   const li = el('div', `set-line${later ? ' later' : ''}`);
   const l = el('span', 'set-label', label); l.title = tip;
   li.append(l, control);
-  if (later) { li.append(el('span', 'soon', 'yakında')); li.title = `${tip}\n\nAyar saklanır; motor bunu bir sonraki sürümde uygular.`; }
+  if (later) { li.append(el('span', 'soon', t('common.soon'))); li.title = `${tip}\n\n${t('settings.laterTip')}`; }
   return li;
 }
 function choice<T extends string>(items: [T, string, boolean?][], cur: T, onPick: (v: T) => void) {
   const o = el('div', 'opts');
   for (const [v, text, later] of items) {
     const b = opt(text, cur === v, null, () => { if (!later && cur !== v) onPick(v); });
-    if (later) { b.disabled = true; b.title = 'Yakında'; }
+    if (later) { b.disabled = true; b.title = t('common.soonTip'); }
     o.append(b);
   }
   return o;
@@ -1448,11 +1459,11 @@ function toggle(on: boolean, text: string, onFlip: (v: boolean) => void, disable
 function showSettings() {
   let pick = defaultEffort;
   const st: Settings = JSON.parse(JSON.stringify(settings));
-  const tabs: [string, string][] = [['general', 'Genel'], ['agents', 'Ajanlar'], ['quota', 'Kota ve devir'], ['team', 'Ekip'], ['look', 'Görünüm']];
+  const tabs: [string, string][] = [['general', t('settings.tab.general')], ['agents', t('settings.tab.agents')], ['quota', t('settings.tab.quota')], ['team', t('settings.tab.team')], ['look', t('settings.tab.look')]];
   const bar = el('div', 'tabs');
   const pane = el('div', 'set-pane');
   const draw = () => {
-    bar.replaceChildren(...tabs.map(([k, t]) => { const b = el('button', settingsTab === k ? 'on' : '', t); b.onclick = () => { settingsTab = k; draw(); }; return b; }));
+    bar.replaceChildren(...tabs.map(([k, label]) => { const b = el('button', settingsTab === k ? 'on' : '', label); b.onclick = () => { settingsTab = k; draw(); }; return b; }));
     pane.replaceChildren();
     const sec = (title: string, sub?: string) => {
       const x = el('section', 'set-sec'); const h = el('div', 'pick-head'); h.append(el('span', 'cap', title));
@@ -1460,91 +1471,94 @@ function showSettings() {
       x.append(h); pane.append(x); return x;
     };
     if (settingsTab === 'general') {
-      const e = sec('VARSAYILAN EFOR', 'işte ya da rolde seçilmemişse');
+      const e = sec(t('settings.effort.cap'), t('settings.effort.sub'));
       e.append(choice(['low', 'medium', 'high', 'xhigh', 'max'].map((v) => [v, EFFORT_NAME[v] ?? v] as [string, string]), pick, (v) => { pick = v; draw(); }));
-      e.append(el('p', 'muted small', "Varsayılan model: Claude'da Opus, Codex'te en yeni Sol. Yüksek efor daha iyi sonuç verir, kotayı daha hızlı harcar."));
-      const r = sec('ÇALIŞMA');
-      r.append(setLine('Başlat ile aynı anda', "Başlat'a basınca en çok kaç iş aynı anda çalışsın. Aynı klasördeki işler yine sırayla çalışır.",
-        choice([1, 2, 3, 4, 5].map((n) => [String(n), n === 1 ? '1 · sırayla' : `${n} iş`] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
-      r.append(setLine('Uyanık tut', 'Sıra çalışırken bilgisayar uykuya geçmez, ekran kapanmaz.',
-        toggle(st.general.keepAwake, st.general.keepAwake ? 'Açık' : 'Kapalı', (v) => { st.general.keepAwake = v; draw(); })));
-      const f = sec('PROJE KLASÖRÜ', 'klasör seçilmeyen işler burada çalışır');
-      const row = el('div', 'opts folder'); row.append(el('code', 'path', `${dir}\\Projeler`));
-      const openF = el('button', '', 'Aç'); openF.onclick = () => invoke('open_folder', { path: `${dir}\\Projeler` }).catch((x) => toast(String(x)));
+      e.append(el('p', 'muted small', t('settings.effort.note')));
+      const r = sec(t('settings.run.cap'));
+      r.append(setLine(t('settings.parallel.label'), t('settings.parallel.tip'),
+        choice([1, 2, 3, 4, 5].map((n) => [String(n), n === 1 ? t('settings.parallel.serial') : tp('count.jobs', n)] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
+      r.append(setLine(t('settings.awake.label'), t('settings.awake.tip'),
+        toggle(st.general.keepAwake, st.general.keepAwake ? t('common.on') : t('common.off'), (v) => { st.general.keepAwake = v; draw(); })));
+      const f = sec(t('settings.projects.cap'), t('settings.projects.sub'));
+      const row = el('div', 'opts folder'); row.append(el('code', 'path', joinPath(dir, 'Projects')));
+      const openF = el('button', '', t('common.open')); openF.onclick = () => invoke('open_folder', { path: joinPath(dir, 'Projects') }).catch((x) => toast(String(x)));
       row.append(openF); f.append(row);
     } else if (settingsTab === 'agents') {
-      const a = sec('AJANLAR', 'kapalı ajanın işleri sırada bekler');
+      const a = sec(t('settings.agents.cap'), t('settings.agents.sub'));
       for (const ag of AGENTS) {
         const line = el('div', `agent-line ${ag}`);
         const src = ag === 'codex' ? models?.codexSource : models?.claudeSource;
         const n = models?.[ag]?.length ?? 0;
-        const state = !models ? ['off', 'denetleniyor…'] : src === 'none' ? ['off', 'Bulunamadı'] : ['on', `Bağlı · ${n} model`];
-        const desc = ag === 'codex' ? 'Codex uygulaması ya da VS Code eklentisi' : 'Claude Code (komut satırı)';
+        const state = !models ? ['off', t('settings.agents.checking')] : src === 'none' ? ['off', t('settings.agents.notFound')] : ['on', tp('settings.agents.connected', n)];
+        const desc = ag === 'codex' ? t('settings.agents.codexDesc') : t('settings.agents.claudeDesc');
         const nameBox = el('div', 'grow'); nameBox.append(el('strong', '', AGENT_NAME[ag]), el('div', 'muted small', desc));
         line.append(el('i', `dot ${ag}`), nameBox, el('span', `state ${state[0]}`, state[1]),
-          toggle(st.agents[ag].enabled, 'Etkin', (v) => { st.agents[ag].enabled = v; draw(); }));
+          toggle(st.agents[ag].enabled, t('settings.agents.enabled'), (v) => { st.agents[ag].enabled = v; draw(); }));
         a.append(line);
       }
     } else if (settingsTab === 'quota') {
-      pane.append(el('p', 'muted small set-intro', 'Motor her işi başlatmadan önce ajanın kotasını okur. Eşiğin altındaysa o ajana yeni iş vermez; diğer ajanların işleri sürer. Devret seçiliyse kota azalınca işler öbür ajana geçer; haftalık kota bittiğinde de.'));
+      pane.append(el('p', 'muted small set-intro', t('settings.quota.intro')));
       for (const ag of AGENTS) {
         const c = st.agents[ag];
-        const box = sec(AGENT_NAME[ag].toLocaleUpperCase('tr-TR'), c.enabled ? undefined : 'kapalı');
+        const box = sec(AGENT_NAME[ag].toLocaleUpperCase(locale()), c.enabled ? undefined : t('agent.off'));
         box.classList.add('agent-card', ag);
-        box.append(setLine('Yeni iş alma sınırı', '5 saatlik kotada kalan bu yüzdenin altına inince bu ajana yeni iş verilmez. Aynı ajanın her ek paralel işi sınırı bir kat artırır (10 → 20 → 30, en çok 60).',
+        box.append(setLine(t('settings.quota.newJob'), t('settings.quota.newJobTip'),
           numBox(c.minLeft5h, 0, 90, (v) => (c.minLeft5h = v))));
-        box.append(setLine('Haftalık durma', 'Haftalık kotada kalan bu yüzdenin altına inince ajan bu sıra boyunca yeni iş almaz.',
+        box.append(setLine(t('settings.quota.weekly'), t('settings.quota.weeklyTip'),
           numBox(c.stopLeftWeekly, 0, 50, (v) => (c.stopLeftWeekly = v))));
-        box.append(setLine('Kota azalınca', 'Bekle: kota yenilenince iş aynı sohbetten sürer. Devret: bekleyen işler öbür ajanda yeni bir sohbetle sürer; yeni ajan dosyaların son halinden devam eder.',
-          choice([['wait', 'Yenilenmesini bekle'], ['handover', 'Öbür ajana devret']] as ['wait' | 'handover', string][], c.whenLow, (v) => {
+        box.append(setLine(t('settings.quota.whenLow'), t('settings.quota.whenLowTip'),
+          choice([['wait', t('settings.quota.wait')], ['handover', t('settings.quota.handover')]] as ['wait' | 'handover', string][], c.whenLow, (v) => {
             c.whenLow = v;
             // with two agents the fallback is simply the other one
             c.fallbackOrder = v === 'handover' ? AGENTS.filter((x) => x !== ag) : [];
             draw();
           })));
-        box.append(setLine('Devir eşiği', '5 saatlik kotada kalan bu yüzdenin altına inince bekleyen işler öbür ajana geçer (öbür ajanın da kotası varsa). Yeni iş alma sınırından yüksek tutarsan iş daha erken devredilir.',
+        box.append(setLine(t('settings.quota.handoverAt'), t('settings.quota.handoverAtTip'),
           numBox(c.handoverWhenLeft, 0, 100, (v) => (c.handoverWhenLeft = v), c.whenLow !== 'handover')));
       }
     } else if (settingsTab === 'team') {
-      const t = sec('EKİP ÜYELERİ');
-      const leadState = () => (st.team.fallbackLeadUsed >= 100 ? 'Kapalı' : 'Açık · öbür ajan devralır');
+      const tm2 = sec(t('settings.team.members'));
+      const leadState = () => (st.team.fallbackLeadUsed >= 100 ? t('settings.team.leadOff') : t('settings.team.leadOn'));
       const leadNote = el('p', 'muted small', leadState());
-      t.append(setLine('Üyeye iş verme sınırı', 'Üyenin ajanının kotası bu kadar dolduysa yönetici ona iş veremez; işi kendisi yapar ya da bildirir. Yüzde, kullanılan kotadır.',
+      tm2.append(setLine(t('settings.team.limit'), t('settings.team.limitTip'),
         numBox(st.team.roleBlockUsed, 50, 100, (v) => (st.team.roleBlockUsed = v))));
-      t.append(setLine('Kotası biten üye', 'Yönetici işi kendisi yapsın ya da işi aynı türden başka bir role versin. Başka role ver: işi kotası olan ilk başka role verir ve yöneticiye söyler.',
-        choice([['leadDoesIt', 'Yönetici kendisi yapar'], ['otherRole', 'Başka role ver']] as ['leadDoesIt' | 'otherRole', string][], st.team.roleFallback, (v) => { st.team.roleFallback = v; draw(); })));
-      t.append(setLine('En çok paralel üye', 'Bir ekip işinde aynı anda çalışan üye sayısı. 0 = sınır yok.', numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, 'üye')));
-      const l = sec('YÖNETİCİ');
-      l.append(setLine('Yedek yönetici eşiği', 'Yöneticinin 5 saatlik kotası bu kadar dolunca Dawnrun yöneticiden işi toparlamasını ve .dawnrun/devir.md yazmasını ister; iş öbür ajanın yönetiminde sürer. Üyelerin işleri kaybolmaz. 100 = kapalı.',
+      tm2.append(setLine(t('settings.team.out'), t('settings.team.outTip'),
+        choice([['leadDoesIt', t('settings.team.leadDoes')], ['otherRole', t('settings.team.otherRole')]] as ['leadDoesIt' | 'otherRole', string][], st.team.roleFallback, (v) => { st.team.roleFallback = v; draw(); })));
+      tm2.append(setLine(t('settings.team.maxParallel'), t('settings.team.maxParallelTip'), numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, t('unit.members'))));
+      const l = sec(t('settings.team.leadCap'));
+      l.append(setLine(t('settings.team.backup'), t('settings.team.backupTip'),
         numBox(st.team.fallbackLeadUsed, 50, 100, (v) => { st.team.fallbackLeadUsed = v; leadNote.textContent = leadState(); })));
       l.append(leadNote);
-      const p = sec('EKİP ÖNERİCİ', '✨ Prompttan ekip öner');
-      p.append(setLine('Öbür ajana geç', 'Öneriyi yapacak modelin 5 saatlik kotasında kalan bunun altındaysa öneriyi öbür ajan yapar.',
+      const p = sec(t('settings.team.plannerCap'), t('suggest.go'));
+      p.append(setLine(t('settings.team.switch'), t('settings.team.switchTip'),
         numBox(st.planner.switchBelowLeft, 0, 90, (v) => (st.planner.switchBelowLeft = v))));
-      p.append(el('p', 'muted small', `Şu an öneren: ${pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort)} · iş panelindeki ⚙ ile değişir.`));
+      p.append(el('p', 'muted small', t('settings.team.current', { pick: pickLine(planner.agent, planner.model ?? defaultPlanner(planner.agent), planner.effort) })));
     } else {
-      const th = sec('TEMA');
-      th.append(choice([['system', 'Sistem'], ['light', 'Açık'], ['dark', 'Koyu']] as [ThemeChoice, string][], st.appearance.theme, (v) => { st.appearance.theme = v; applyTheme(v); draw(); }));
-      th.append(el('p', 'muted small', 'Sistem: Windows açık ya da koyu temaya geçince pencere de geçer.'));
-      const lg = sec('DİL');
-      lg.append(choice([['tr', 'Türkçe'], ['en', 'English', true]] as ['tr' | 'en', string, boolean?][], st.appearance.language, (v) => { st.appearance.language = v; draw(); }));
-      lg.append(el('p', 'muted small', 'İngilizce arayüz yakında. Ajanlara giden ek istekler zaten İngilizceye çevrilir.'));
+      const th = sec(t('settings.theme.cap'));
+      th.append(choice([['system', t('settings.theme.system')], ['light', t('settings.theme.light')], ['dark', t('settings.theme.dark')]] as [ThemeChoice, string][], st.appearance.theme, (v) => { st.appearance.theme = v; applyTheme(v); draw(); }));
+      th.append(el('p', 'muted small', t('settings.theme.note')));
+      const lg = sec(t('settings.language.cap'));
+      lg.append(choice([['system', t('settings.theme.system')], ...LANGS.map((l) => [l, LANGUAGE_NAMES[l]] as [Lang, string])] as ['system' | Lang, string][], st.appearance.language, (v) => { st.appearance.language = v; draw(); }));
+      lg.append(el('p', 'muted small', t('settings.language.note')));
     }
   };
   draw();
   const before = settings.appearance.theme;
+  const beforeLang = settings.appearance.language;
   let saved = false;
-  const save = el('button', 'primary', 'Kaydet');
+  const save = el('button', 'primary', t('common.save'));
   save.onclick = async () => {
     try {
       if (pick !== defaultEffort) await invoke('set_default_effort', { dir, effort: pick });
       settings = mergeSettings(await invoke<Settings>('save_settings', { dir, settings: st }));
     } catch (e) { toast(String(e)); return; }
     saved = true; defaultEffort = pick; applyTheme(settings.appearance.theme);
-    closeDialog(); toast('Ayarlar kaydedildi · çalışan sıra da yeni eşikleri kullanır');
+    // a new language redraws everything: reload the window
+    if (settings.appearance.language !== beforeLang) { location.reload(); return; }
+    closeDialog(); toast(t('settings.saved'));
     lastRowsKey = ''; await refresh(); reopenDrawer();
   };
-  const box = openDialog('Ayarlar', 'Kaydedince hemen geçerli olur', [bar, pane], [save]);
+  const box = openDialog(t('settings.title'), t('settings.sub'), [bar, pane], [save]);
   box.classList.add('wide');
   // closing without saving puts a previewed theme back
   onDialogClose = () => { if (!saved) applyTheme(before); };
@@ -1555,7 +1569,7 @@ function runsWith(i: Item) {
   const a = i.agentEffective;
   const line = pickLine(a, i.model ?? defaultModel(a)?.id ?? null, i.effort ?? defaultEffort);
   const n = i.team?.roles.length ?? 0;
-  return n ? `${line} yönetir · ekip: ${n} rol` : `${line} · tek başına`;
+  return n ? tp('start.runsLead', n, { line }) : t('start.runsSolo', { line });
 }
 
 function showStart(agent: Agent | null) {
@@ -1567,29 +1581,29 @@ function showStartNow(agent: Agent | null) {
   const all = (snap?.items ?? []).filter((i) => i.state === 'waiting' && (!agent || i.agentEffective === agent));
   const waiting = all.filter((i) => isOn(i.agentEffective));
   const parked = all.length - waiting.length;   // jobs of an agent switched off in Ayarlar stay waiting
-  if (!waiting.length) { toast(agent ? `Bekleyen ${AGENT_NAME[agent]} işi yok.` : 'Bekleyen iş yok.'); return; }
+  if (!waiting.length) { toast(agent ? t('start.noneAgent', { agent: AGENT_NAME[agent] }) : t('start.none')); return; }
   // every agent that will spend quota: the jobs' own and their teammates'
   const used = new Set<Agent>(waiting.flatMap((i) => [i.agentEffective, ...(i.team?.roles ?? []).map((r) => r.agent)]));
   const agents = AGENTS.filter((a) => used.has(a));
   const teams = waiting.filter((i) => i.team?.roles.length).length;
   const rows: [string, string, string?][] = [
-    ['İşler', `${waiting.length} iş · ${settings.general.parallel > 1 && waiting.length > 1 ? `aynı anda en çok ${Math.min(settings.general.parallel, waiting.length)} (Ayarlar)` : 'sırayla, tek tek'}${teams ? ' · ekip işinde roller kendi içinde paralel çalışır' : ''}`],
+    [t('start.jobs'), `${tp('count.jobs', waiting.length)} · ${settings.general.parallel > 1 && waiting.length > 1 ? t('start.upTo', { n: Math.min(settings.general.parallel, waiting.length) }) : t('start.oneByOne')}${teams ? ' · ' + t('start.teamParallel') : ''}`],
     ...agents.map(quotaFact),
   ];
   // exactly what each job runs with (defaults written out), so nothing is a guess
   for (const i of waiting.slice(0, 6)) rows.push([i.title, runsWith(i)]);
-  if (waiting.length > 6) rows.push(['…', `${waiting.length - 6} iş daha`]);
-  if (parked) rows.push(['Bekleyecek', `${parked} iş Ayarlar'da kapalı bir ajanda · açılana kadar sırada kalır`, 'lvl-warn']);
-  rows.push(['Uzun sıra', "Kota bitince bekler ya da Ayarlar'da seçtiysen öbür ajana devreder; bilgisayar uyanık kalır."]);
-  const ok = el('button', 'primary', agent ? `${AGENT_NAME[agent]} işlerini başlat` : 'Başlat');
+  if (waiting.length > 6) rows.push(['…', tp('start.moreJobs', waiting.length - 6)]);
+  if (parked) rows.push([t('start.willWait'), tp('start.parked', parked), 'lvl-warn']);
+  rows.push([t('start.longQueue'), t('start.longQueueText')]);
+  const ok = el('button', 'primary', agent ? t('start.btnAgent', { agent: AGENT_NAME[agent] }) : t('btn.start'));
   ok.onclick = () => void startQueue(Math.min(settings.general.parallel, waiting.length), agent, []);
-  openDialog(agent ? `Yalnız ${AGENT_NAME[agent]} işlerini başlat` : 'Sırayı başlat',
-    agent ? `Diğer ajanın işleri beklemeye devam eder` : 'Codex ve Claude işleri sırayla çalışır', [facts(rows)], [ok]);
+  openDialog(agent ? t('start.titleAgent', { agent: AGENT_NAME[agent] }) : t('start.title'),
+    agent ? t('start.subAgent') : t('start.sub'), [facts(rows)], [ok]);
 }
 
 function showParallel() {
   const waiting = (snap?.items ?? []).filter((i) => i.state === 'waiting' && isOn(i.agentEffective));
-  if (waiting.length < 2) { toast('Paralel için en az 2 bekleyen iş gerekir.'); return; }
+  if (waiting.length < 2) { toast(t('parallel.few')); return; }
   // Preselect up to 3 jobs that work in different folders.
   const picked = new Set<string>(); const folders = new Set<string>();
   for (const it of waiting) {
@@ -1603,8 +1617,8 @@ function showParallel() {
     const sel = waiting.filter((i) => picked.has(i.id));
     const dirs = sel.map((i) => (i.cwd ?? i.workDir).toLowerCase());
     const clash = dirs.length !== new Set(dirs).size;
-    warn.textContent = clash ? 'Aynı klasörde çalışan işler aynı anda başlamaz; sırayla çalışırlar.' : '';
-    ok.textContent = `Paralel başlat · ${sel.length} iş`;
+    warn.textContent = clash ? t('parallel.clash') : '';
+    ok.textContent = tp('parallel.btn', sel.length);
     ok.disabled = sel.length < 2 || sel.length > 5;
   };
   for (const it of waiting) {
@@ -1618,43 +1632,43 @@ function showParallel() {
   const agents = [...new Set(waiting.map((i) => i.agentEffective))] as Agent[];
   ok.onclick = () => { const ids = waiting.filter((i) => picked.has(i.id)).map((i) => i.id); void startQueue(ids.length, null, ids); };
   update();
-  openDialog('Paralel başlat', '2–5 iş aynı anda, ayrı oturumlarda · kota daha hızlı biter', [list, warn, facts(agents.map(quotaFact))], [ok]);
+  openDialog(t('btn.parallel'), t('parallel.sub'), [list, warn, facts(agents.map(quotaFact))], [ok]);
 }
 
 function showStop(now: boolean) {
   const running = (snap?.items ?? []).filter((i) => i.state === 'running');
-  const ok = el('button', now ? 'bad' : 'warn', now ? 'Hemen durdur' : 'Bitince durdur');
+  const ok = el('button', now ? 'bad' : 'warn', now ? t('btn.stopNow') : t('btn.stopAfter'));
   ok.onclick = async () => {
     closeDialog();
-    try { await invoke('stop_queue', { dir, now }); toast(now ? 'Çalışan işler kesiliyor…' : 'Çalışan işler bitince sıra duracak.'); } catch (e) { toast(String(e)); }
+    try { await invoke('stop_queue', { dir, now }); toast(now ? t('stop.cutting') : t('stop.after')); } catch (e) { toast(String(e)); }
   };
-  openDialog(now ? 'Hemen durdur' : 'Bitince durdur',
-    now ? 'Çalışan işler şimdi kesilir; sonraki başlatmada aynı sohbetten sürer' : 'Çalışan işler bitsin, yenisi başlamasın',
-    [facts([['Çalışan', running.length ? running.map((r) => r.title).join(' · ') : 'yok'],
-      ['Bekleyen', `${(snap?.items ?? []).filter((i) => i.state === 'waiting').length} iş · klasörde kalır`]])], [ok]);
+  openDialog(now ? t('btn.stopNow') : t('btn.stopAfter'),
+    now ? t('stop.subNow') : t('stop.subAfter'),
+    [facts([[t('stop.running'), running.length ? running.map((r) => r.title).join(' · ') : t('stop.none')],
+      [t('stop.waiting'), tp('stop.waitingText', (snap?.items ?? []).filter((i) => i.state === 'waiting').length)]])], [ok]);
 }
 function showRemove() {
   const dlg = $('dialog'); dlg.replaceChildren();
   const box = el('div', 'box');
-  box.append(el('h3', '', 'İş çıkar'), el('div', 'sub', 'Bekleyen ve hatalı işin sıradaki kopyası silinir (asıl dosyan yerinde kalır). Biten iş yalnız listeden kalkar; dosyası "3 - BİTTİ"de, kayıtları duruyor.'));
+  box.append(el('h3', '', t('remove.title')), el('div', 'sub', t('remove.sub')));
   const list = el('div', 'list');
   const fill = () => {
     list.replaceChildren();
     const items = (snap?.items ?? []).filter((i) => i.state !== 'running');
-    if (!items.length) { list.append(el('span', 'muted', 'Çıkarılabilecek iş yok · çalışan iş çıkarılamaz.')); return; }
+    if (!items.length) { list.append(el('span', 'muted', t('remove.empty'))); return; }
     for (const it of items) {
       const li = el('div', 'li'); const grow = el('div', 'grow');
-      grow.append(el('div', 'job-title ellipsis', it.title), el('div', 'job-sub ellipsis', `${it.state === 'done' ? 'Bitti · ' : it.state === 'failed' ? 'Hatalı · ' : ''}${it.file}`));
-      const btn = el('button', it.state === 'done' ? '' : 'bad', it.state === 'done' ? 'Listeden kaldır' : 'Çıkar');
+      grow.append(el('div', 'job-title ellipsis', it.title), el('div', 'job-sub ellipsis', `${it.state === 'done' ? t('remove.donePrefix') : it.state === 'failed' ? t('remove.failedPrefix') : ''}${it.file}`));
+      const btn = el('button', it.state === 'done' ? '' : 'bad', it.state === 'done' ? t('remove.fromList') : t('remove.remove'));
       btn.onclick = async () => {
-        if (snap?.demo) { toast('Örnek veri kipinde değişiklik yapılmaz.'); return; }
+        if (snap?.demo) { toast(t('demo.noChange')); return; }
         try { await invoke('remove_item', { dir, id: it.id }); await refresh(); fill(); } catch (e) { toast(String(e)); }
       };
       li.append(modelChip(it), grow, btn); list.append(li);
     }
   };
   fill();
-  const actions = el('div', 'actions'); const done = el('button', '', 'Bitti'); done.onclick = closeDialog; actions.append(done);
+  const actions = el('div', 'actions'); const done = el('button', '', t('common.done')); done.onclick = closeDialog; actions.append(done);
   box.append(list, actions); dlg.append(box); dlg.hidden = false;
   dlg.onclick = (e) => { if (e.target === dlg) closeDialog(); };
 }
@@ -1668,7 +1682,7 @@ function render(s: Snapshot) {
   snap = s;
   if (finished && $('drawer').hidden && $('dialog').hidden) window.setTimeout(() => openDrawer(finished), 0);
   $('demo-tag').hidden = !s.demo;
-  const pill = $('pill'); pill.classList.toggle('running', s.running); $('pill-text').textContent = s.running ? 'Çalışıyor' : 'Duruyor';
+  const pill = $('pill'); pill.classList.toggle('running', s.running); $('pill-text').textContent = s.running ? t('pill.running') : t('pill.stopped');
   const waiting = s.items.filter((i) => i.state === 'waiting');
   // the band says only what needs attention: a stop on its way or a quota wait (the engine writes it)
   const banner = s.running ? s.note ?? '' : '';
@@ -1678,21 +1692,21 @@ function render(s: Snapshot) {
   // a running team job counts by the share of its tasks that ended (never a whole job until it is done)
   const partial = s.items.reduce((n, i) => n + (i.state === 'running' && i.tasks?.started ? Math.min(0.95, (i.tasks.done + i.tasks.failed) / i.tasks.started) : 0), 0);
   const pct = total ? Math.round((100 * (done + partial)) / total) : 0;
-  $('pct').textContent = `%${pct}`;
-  $('count').textContent = `${done} / ${total} iş`;
+  $('pct').textContent = pctText(pct);
+  $('count').textContent = tp('progress.count', total, { done, total });
   const circ = 2 * Math.PI * 43;
   // inline style: a CSS rule would override the attribute; it starts at the top and fills clockwise
   $('ring-fill').style.strokeDasharray = `${(circ * pct) / 100} ${circ}`;
   $('ring-fill').style.opacity = pct ? '1' : '0';   // a round cap would draw a dot at 0%
   const running = s.items.filter((i) => i.state === 'running');
-  $('now-text').textContent = running.length ? `Şimdi: ${running.map((r) => r.title).join(' · ')}` : total && done === total ? 'Sıradaki tüm işler bitti' : 'Henüz başlamadı';
+  $('now-text').textContent = running.length ? t('progress.now', { titles: running.map((r) => r.title).join(' · ') }) : total && done === total ? t('progress.allDone') : t('progress.notStarted');
 
   const count = (a: Agent) => waiting.filter((i) => i.agentEffective === a).length;
   renderQuota($('quota-codex'), 'codex', s.quota.codex, count('codex'));
   renderQuota($('quota-claude'), 'claude', s.quota.claude, count('claude'));
   const readAt = Math.max(s.quota.codex?.readAt ?? 0, s.quota.claude?.readAt ?? 0);
-  $('quota-age').textContent = readAt ? `güncellendi ${hhmm(new Date(readAt * 1000))}` : '';
-  $('quota-age').title = 'Kotalar her dakika kendiliğinden okunur';
+  $('quota-age').textContent = readAt ? t('quota.updated', { when: hhmm(new Date(readAt * 1000)) }) : '';
+  $('quota-age').title = t('quota.autoTip');
 
   renderRows(s.items);
   renderEvents(s.events);
@@ -1701,9 +1715,9 @@ function render(s: Snapshot) {
   const par = $('btn-parallel') as HTMLButtonElement;
   const runnable = waiting.filter((i) => isOn(i.agentEffective));
   par.disabled = s.running || runnable.length < 2;
-  par.title = s.running ? 'Sıra zaten çalışıyor'
-    : runnable.length < 2 ? 'Birden çok bekleyen iş olunca açılır: birkaç ayrı işi aynı anda çalıştırır. Bir ekip işinin rolleri zaten kendi içinde paralel çalışır.'
-    : 'Seçtiğin işleri aynı anda çalıştır (aynı klasördeki işler sırayla)';
+  par.title = s.running ? t('parallel.tipRunning')
+    : runnable.length < 2 ? t('parallel.tipFew')
+    : t('parallel.tip');
   ($('btn-start') as HTMLButtonElement).disabled = s.running || !runnable.length;
   ($('btn-stop-after') as HTMLButtonElement).disabled = !s.running;
   ($('btn-stop-now') as HTMLButtonElement).disabled = !s.running;
@@ -1718,25 +1732,23 @@ async function refreshQuota(claude: boolean) {
   try {
     const q = await invoke<Snapshot['quota']>('refresh_quota', { dir, claude });
     if (snap) { snap.quota = q; render(snap); }
-  } catch (e) { toast(`Kota okunamadı: ${e}`); }
+  } catch (e) { toast(t('quota.readFailed', { err: String(e) })); }
   finally { quotaBusy = false; btn.disabled = false; btn.textContent = '↻'; }
 }
 
 async function refresh() {
   if (!dir) return;
-  try { render(await invoke<Snapshot>('snapshot', { dir })); } catch (e) { toast(`Sıra okunamadı: ${e}`); }
+  try { render(await invoke<Snapshot>('snapshot', { dir })); } catch (e) { toast(t('queue.readFailed', { err: String(e) })); }
 }
 
 const PROMPT_EXTS = ['md', 'markdown', 'txt', 'docx', 'pdf'];
 
 async function addPaths(paths: string[]) {
   if (!paths.length) return;
-  if (snap?.demo) { toast('Örnek veri kipinde dosya eklenmez.'); return; }
+  if (snap?.demo) { toast(t('demo.noFiles')); return; }
   try {
     const r = await invoke<AddResult>('add_files', { dir, paths });
-    toast(r.skipped.length
-      ? `${r.added.length} iş eklendi · eklenmeyen: ${r.skipped.join(', ')} (iş: .md .txt .docx .pdf · başka dosyaları ek olarak bir işin satırına bırak)`
-      : `${r.added.length} iş eklendi`);
+    toast(r.skipped.length ? tp('add.addedSkipped', r.added.length, { list: r.skipped.join(', ') }) : tp('add.added', r.added.length));
     lastRowsKey = ''; await refresh();
   } catch (e) { toast(String(e)); }
 }
@@ -1763,13 +1775,38 @@ async function attachPaths(it: Item, paths: string[]) {
   if (!paths.length) return;
   try {
     const r = await invoke<AddResult>('add_attachments', { dir, id: it.id, paths });
-    toast(`“${it.title}” işine ${r.added.length} ek eklendi${r.skipped.length ? ` · eklenmeyen: ${r.skipped.join(', ')} (klasör eklenmez)` : ''}`);
+    toast(`${tp('att.added', r.added.length, { title: it.title })}${r.skipped.length ? t('att.skipped', { list: r.skipped.join(', ') }) : ''}`);
   } catch (e) { toast(String(e)); return; }
   lastRowsKey = ''; await refresh(); reopenDrawer();
 }
 
 // ---------------------------------------------------------------- wiring
+/** Fills every `data-i18n*` element of index.html and the dynamic placeholders; runs once, right after setLang. */
+function applyI18n() {
+  document.documentElement.lang = lang();
+  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n as MessageKey); });
+  const attrs: [string, string][] = [['data-i18n-title', 'title'], ['data-i18n-placeholder', 'placeholder'], ['data-i18n-aria-label', 'aria-label']];
+  for (const [data, attr] of attrs) {
+    document.querySelectorAll<HTMLElement>(`[${data}]`).forEach((n) => n.setAttribute(attr, t(n.getAttribute(data) as MessageKey)));
+  }
+  $('btn-codex').title = t('start.titleAgent', { agent: AGENT_NAME.codex });
+  $('btn-claude').title = t('start.titleAgent', { agent: AGENT_NAME.claude });
+  $('pct').textContent = pctText(0);
+  $('count').textContent = tp('progress.count', 0, { done: 0, total: 0 });
+}
+
+/** The UI language: the app resolves "system" from the OS; in a plain browser the browser's languages decide. */
+async function resolveUiLang(): Promise<Lang> {
+  try {
+    const l = await invoke<string>('ui_language');
+    if ((LANGS as readonly string[]).includes(l)) return l as Lang;
+  } catch { /* not running inside the app */ }
+  return resolveLang(navigator.languages?.length ? navigator.languages : [navigator.language]);
+}
+
 async function main() {
+  setLang(await resolveUiLang());
+  applyI18n();
   ($('logo') as HTMLImageElement).src = logoUrl;
   const forced = await invoke<ThemeChoice | null>('forced_theme');
   applyTheme(forced ?? storedTheme());
@@ -1780,7 +1817,7 @@ async function main() {
   $('btn-folder').onclick = () => invoke('open_folder', { path: dir }).catch((e) => toast(String(e)));
   $('btn-add').onclick = openComposer;
   $('btn-files').onclick = async () => {
-    const picked = await open({ multiple: true, title: 'Dosyalardan iş ekle · her dosya ayrı bir iş', filters: [{ name: 'Prompt (Markdown, metin, Word, PDF)', extensions: PROMPT_EXTS }] });
+    const picked = await open({ multiple: true, title: t('files.pickTitle'), filters: [{ name: t('dialog.promptFilter'), extensions: PROMPT_EXTS }] });
     await addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
   };
   $('btn-remove').onclick = showRemove;
@@ -1827,14 +1864,14 @@ async function main() {
     // a sample suggestion with a second opinion, and the ⚙ settings open (screenshots only)
     const it = snap.items[demoOpen.row - 1];
     const roles: SuggestedRole[] = [
-      { name: 'Görseller', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', why: 'Görsel üretimi yalnız Codex\'te var.' },
-      { name: 'Arayüz', agent: 'claude', model: 'sonnet', effort: 'high', why: 'Ekranlar ve bileşenler; paletle uyumlu temalar.' },
-      { name: 'Denetim', agent: 'codex', model: 'gpt-6.1-terra', effort: 'medium', why: 'Ekran görüntüsüyle düzen ve kontrast kontrolü.' },
+      { name: t('demo.role.images'), agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', why: t('demo.why.images') },
+      { name: t('demo.role.ui'), agent: 'claude', model: 'sonnet', effort: 'high', why: t('demo.why.ui') },
+      { name: t('demo.role.review'), agent: 'codex', model: 'gpt-6.1-terra', effort: 'medium', why: t('demo.why.review') },
     ];
     const lead: Pick3 = { agent: 'claude', model: 'opus', effort: 'high' };
     advice.set(it.id, {
-      primary: { suggestion: { lead, roles, summary: 'Opus işi üç aşamaya böler; görseller ve arayüz paralel ilerler, denetim sonda.' }, by: { agent: 'claude', model: 'sonnet', effort: 'medium' } },
-      alternative: { suggestion: { lead, roles: roles.slice(0, 2), summary: 'Denetimi yönetici kendisi yapar.' }, by: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } },
+      primary: { suggestion: { lead, roles, summary: t('demo.sum.main') }, by: { agent: 'claude', model: 'sonnet', effort: 'medium' } },
+      alternative: { suggestion: { lead, roles: roles.slice(0, 2), summary: t('demo.sum.alt') }, by: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } },
       same: false, errors: [],
     });
     if (demoOpen.dialog === 'suggest-edit') cardEditing = it.id + ':p'; else plannerOpen = true;

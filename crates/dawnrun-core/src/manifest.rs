@@ -1,4 +1,4 @@
-//! Queue manifest (`.veri/sira.json`).
+//! Queue manifest (`.data/queue.json`).
 //!
 //! Every writer goes through [`update`]: cross-process exclusive file lock, read, change, atomic replace.
 
@@ -220,7 +220,7 @@ fn save(qp: &QueuePaths, m: &Manifest) -> Result<(), Error> {
 }
 
 fn lock_path(qp: &QueuePaths) -> PathBuf {
-    qp.data.join("sira.lock")
+    qp.data.join("queue.lock")
 }
 
 fn acquire_lock(qp: &QueuePaths) -> Result<File, Error> {
@@ -311,7 +311,7 @@ pub fn move_item_file(qp: &QueuePaths, item: &mut Item, target_dir: &Path) -> st
     Ok(())
 }
 
-/// Jobs without a cwd get their own folder under `Projeler`.
+/// Jobs without a cwd get their own folder under `Projects`.
 pub fn work_dir(qp: &QueuePaths, item: &Item) -> PathBuf {
     if let Some(c) = item.cwd.as_deref().filter(|c| !c.is_empty()) {
         return PathBuf::from(c);
@@ -404,7 +404,7 @@ pub fn reorder(qp: &QueuePaths, id: &str, new_index: usize) -> Result<(), Error>
 }
 
 /// Puts a failed job back in the queue: waiting, failure count and last message cleared, file back in
-/// `1 - BEKLEYEN`. It resumes its conversation unless `fresh`, which forgets the conversation so the
+/// `Waiting`. It resumes its conversation unless `fresh`, which forgets the conversation so the
 /// job starts over with the (possibly edited) prompt. Only failed jobs can be retried.
 pub fn retry(qp: &QueuePaths, id: &str, fresh: bool) -> Result<(), Error> {
     update(qp, |m| {
@@ -412,7 +412,7 @@ pub fn retry(qp: &QueuePaths, id: &str, fresh: bool) -> Result<(), Error> {
             return Err(Error::NotFound(id.to_string()));
         };
         if it.state != State::Failed {
-            return Err(Error::Busy(format!("job {id} has not failed")));
+            return Err(Error::Busy(crate::i18n::tf("error.job_not_failed", &[("id", id)])));
         }
         move_item_file(qp, it, &qp.wait)?;
         it.state = State::Waiting;
@@ -434,8 +434,8 @@ pub fn remove(qp: &QueuePaths, id: &str) -> Result<bool, Error> {
             return Err(Error::NotFound(id.to_string()));
         };
         match m.items[pos].state {
-            State::Running => Err(Error::Busy(format!("job {id} is running"))),
-            // A finished job only leaves the list: its file stays in "3 - BİTTİ", its logs and
+            State::Running => Err(Error::Busy(crate::i18n::tf("error.job_running", &[("id", id)]))),
+            // A finished job only leaves the list: its file stays in "Done", its logs and
             // attachments stay too (the run summary reads them).
             State::Done => {
                 m.items.remove(pos);
@@ -476,7 +476,7 @@ fn file_safe(title: &str) -> String {
         s = s.chars().take(60).collect::<String>().trim().to_string();
     }
     let s = s.trim_end_matches('.').to_string();
-    if s.is_empty() { "Yeni iş".into() } else { s }
+    if s.is_empty() { crate::i18n::t("job.default_title") } else { s }
 }
 
 /// Front matter value on one line, quoted when needed.
@@ -494,11 +494,12 @@ fn fm_value(v: &str) -> String {
 pub fn create(qp: &QueuePaths, job: &NewJob) -> Result<String, Error> {
     let prompt = job.prompt.trim();
     if prompt.is_empty() {
-        return Err(Error::Busy("prompt is empty".into()));
+        return Err(Error::Busy(crate::i18n::t("job.prompt_empty")));
     }
     let title = job.title.trim();
+    let default_title = crate::i18n::t("job.default_title");
     let title = if title.is_empty() {
-        prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("Yeni iş").trim_start_matches('#').trim().chars().take(60).collect::<String>()
+        prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or(&default_title).trim_start_matches('#').trim().chars().take(60).collect::<String>()
     } else {
         title.to_string()
     };
@@ -542,10 +543,10 @@ pub fn append_prompt(qp: &QueuePaths, id: &str, block: &str) -> Result<(), Error
     write_prompt(&path, &front, &crate::translate::append(body, block))
 }
 
-/// Where the first saved copy of a job's prompt is kept: `.veri/yedek/<id>-<file name>`.
+/// Where the first saved copy of a job's prompt is kept: `.data/backup/<id>-<file name>`.
 pub fn prompt_backup_path(qp: &QueuePaths, it: &Item) -> PathBuf {
     let name = Path::new(&it.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "prompt.md".into());
-    qp.data.join("yedek").join(format!("{}-{name}", it.id))
+    qp.data.join("backup").join(format!("{}-{name}", it.id))
 }
 
 /// Before the first change, the prompt file as it was is copied aside (later changes keep that copy).
@@ -567,12 +568,12 @@ fn editable_prompt(qp: &QueuePaths, id: &str) -> Result<(Item, PathBuf, String, 
     let m = read(qp);
     let it = m.items.iter().find(|i| i.id == id).ok_or_else(|| Error::NotFound(id.to_string()))?;
     if !matches!(it.state, State::Waiting | State::Failed) {
-        return Err(Error::Busy(format!("job {id} is not waiting")));
+        return Err(Error::Busy(crate::i18n::tf("error.job_not_waiting", &[("id", id)])));
     }
     let path = item_path(qp, it).ok_or_else(|| Error::NotFound(it.file.clone()))?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if !matches!(ext.as_str(), "md" | "markdown" | "txt") {
-        return Err(Error::Busy("only .md and .txt prompts can be edited here".into()));
+        return Err(Error::Busy(crate::i18n::t("error.prompt_text_only")));
     }
     let old = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
     let old = old.strip_prefix('\u{FEFF}').unwrap_or(&old).to_string();
@@ -604,7 +605,7 @@ pub fn set_fields(qp: &QueuePaths, id: &str, patch: ItemPatch) -> Result<(), Err
             return Err(Error::NotFound(id.to_string()));
         };
         if it.state == State::Running {
-            return Err(Error::Busy(format!("job {id} is running")));
+            return Err(Error::Busy(crate::i18n::tf("error.job_running", &[("id", id)])));
         }
         if let Some(v) = patch.agent {
             it.agent = v;

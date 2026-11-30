@@ -6,7 +6,7 @@
 //! returns its final message. So Claude can lead Codex teammates and the other way round.
 //!
 //! The server is a separate process: it reports teammate starts and ends as JSON lines in
-//! `.veri/ekip-olaylar.jsonl`, which the engine moves onto the board in the teammate's colour.
+//! `.data/team-events.jsonl`, which the engine moves onto the board in the teammate's colour.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::agents::{self, Exit, Launcher, Limits, RunResult, RunSpec};
+use crate::i18n::tf;
 use crate::paths::QueuePaths;
 
 /// Name the MCP server is registered under (tools show up as `mcp__dawnrun__delegate` in Claude).
@@ -143,7 +144,7 @@ struct TemplateFile {
 }
 
 fn templates_file(qp: &QueuePaths) -> PathBuf {
-    qp.data.join("ekipler.json")
+    qp.data.join("teams.json")
 }
 
 pub fn templates(qp: &QueuePaths) -> Vec<Template> {
@@ -180,7 +181,7 @@ pub fn delete_template(qp: &QueuePaths, name: &str) -> std::io::Result<Vec<Templ
 // ---------------------------------------------------------------- events (server → engine → board)
 
 pub fn events_file(qp: &QueuePaths) -> PathBuf {
-    qp.data.join("ekip-olaylar.jsonl")
+    qp.data.join("team-events.jsonl")
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -457,9 +458,9 @@ fn call_tool(ctx: &Arc<Context>, bg: &Arc<Background>, params: &Value) -> (Strin
     }
 }
 
-/// Saved teammate conversations of a job: `.veri/ekip/<job id>.json` → `{ "<role>": "<thread>" }`.
+/// Saved teammate conversations of a job: `.data/team/<job id>.json` → `{ "<role>": "<thread>" }`.
 fn threads_file(qp: &QueuePaths, id: &str) -> PathBuf {
-    qp.data.join("ekip").join(format!("{id}.json"))
+    qp.data.join("team").join(format!("{id}.json"))
 }
 
 static THREADS: Mutex<()> = Mutex::new(());
@@ -476,9 +477,9 @@ pub struct TaskCounts {
     pub failed: u32,
 }
 
-/// `.veri/ekip/<job id>-gorevler.json`
+/// `.data/team/<job id>-tasks.json`
 pub fn tasks_file(qp: &QueuePaths, id: &str) -> PathBuf {
-    qp.data.join("ekip").join(format!("{id}-gorevler.json"))
+    qp.data.join("team").join(format!("{id}-tasks.json"))
 }
 
 pub fn task_counts(qp: &QueuePaths, id: &str) -> TaskCounts {
@@ -505,7 +506,7 @@ pub(crate) fn slug(s: &str) -> String {
 }
 
 fn limits_of(qp: &QueuePaths, claude: bool) -> Option<Limits> {
-    let file = if claude { qp.claude_limits.clone() } else { qp.data.join("kota-codex.json") };
+    let file = if claude { qp.claude_limits.clone() } else { qp.data.join("quota-codex.json") };
     serde_json::from_str(std::fs::read_to_string(file).ok()?.trim_start_matches('\u{feff}')).ok()
 }
 
@@ -543,7 +544,7 @@ fn lead_warning(ctx: &Context) -> Option<String> {
         return None;
     }
     Some(format!(
-        "\n\n⚠️ DAWNRUN: your own {} quota is at {:.0}% (handover point {:.0}%). Do not start new tasks. Collect running tasks with `wait`, then write .dawnrun/devir.md in the working folder: what is done, what is left, which files matter, open decisions. Then end; the FIRST line of your final message must be exactly: {HANDOFF_MARK}. Another lead continues from that file and can still collect your teammates' results with `wait`.",
+        "\n\n⚠️ DAWNRUN: your own {} quota is at {:.0}% (handover point {:.0}%). Do not start new tasks. Collect running tasks with `wait`, then write .dawnrun/handover.md in the working folder: what is done, what is left, which files matter, open decisions. Then end; the FIRST line of your final message must be exactly: {HANDOFF_MARK}. Another lead continues from that file and can still collect your teammates' results with `wait`.",
         if claude { "Claude" } else { "Codex" },
         l.primary_used,
         point
@@ -587,12 +588,12 @@ fn delegate(ctx: &Context, args: &Value) -> (String, bool) {
             });
             if let Some(other) = other {
                 let (a, b) = (role.name.trim(), other.name.trim());
-                push_event(qp, agent, format!("↪ \"{}\" · {a} kotasız, iş {b}'ye verildi", ctx.job_title));
+                push_event(qp, agent, tf("team.event_reassigned", &[("title", &ctx.job_title), ("from", a), ("to", b)]));
                 let (text, err) = run_role(ctx, other, args);
                 return (format!("(Role {a} had no quota; Role {b} did this task.)\n{text}"), err);
             }
         }
-        push_event(qp, agent, format!("⏳ \"{}\" · {who}: kota yok, iş yöneticide kaldı", ctx.job_title));
+        push_event(qp, agent, tf("team.event_no_quota", &[("title", &ctx.job_title), ("who", &who)]));
         let with_quota: Vec<String> = ctx
             .team
             .usable()
@@ -660,12 +661,12 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
         stop_file: Some(qp.stop_now.clone()),
         log_file: qp.log.join(format!("{}-{rslug}-{stamp}.jsonl", ctx.job_id)),
         status_file: qp.live.join(format!("{}~{rslug}.json", ctx.job_id)),
-        limits_file: Some(if role.is_claude() { qp.claude_limits.clone() } else { qp.data.join("kota-codex.json") }),
+        limits_file: Some(if role.is_claude() { qp.claude_limits.clone() } else { qp.data.join("quota-codex.json") }),
         images,
         mcp: None,
     };
     let short = crate::agents::short(task, 70);
-    push_event(qp, agent, format!("↳ \"{}\" · {who} başladı: {short}", ctx.job_title));
+    push_event(qp, agent, tf("team.event_started", &[("title", &ctx.job_title), ("who", &who), ("task", &short)]));
     bump_tasks(qp, &ctx.job_id, |c| c.started += 1);
     let run = |s: &RunSpec| if role.is_claude() { agents::claude::run(s) } else { agents::codex::run(s) };
     let mut res: RunResult = run(&spec);
@@ -688,20 +689,20 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
     }
     match res.exit {
         Exit::Done if last.starts_with('❌') => {
-            push_event(qp, agent, format!("❌ \"{}\" · {who} takıldı: {flat}", ctx.job_title));
+            push_event(qp, agent, tf("team.event_blocked", &[("title", &ctx.job_title), ("who", &who), ("detail", &flat)]));
             (format!("{who} could not finish:\n{last}"), false)
         }
         Exit::Done => {
-            push_event(qp, agent, format!("✓ \"{}\" · {who} bitirdi", ctx.job_title));
+            push_event(qp, agent, tf("team.event_done", &[("title", &ctx.job_title), ("who", &who)]));
             (if last.is_empty() { format!("{who} finished without a final message.") } else { last }, false)
         }
         Exit::QuotaLimit => {
-            push_event(qp, agent, format!("⏳ \"{}\" · {who} kotaya takıldı", ctx.job_title));
+            push_event(qp, agent, tf("team.event_quota", &[("title", &ctx.job_title), ("who", &who)]));
             (format!("QUOTA EXHAUSTED: {who} hit its usage limit while working (partial work may be in the folder). Do the rest yourself or leave it and say so.\n{last}"), false)
         }
         Exit::Stopped => ("Stopped: the user stopped the queue. Stop as well.".into(), true),
         _ => {
-            push_event(qp, agent, format!("❌ \"{}\" · {who} hata verdi: {flat}", ctx.job_title));
+            push_event(qp, agent, tf("team.event_error", &[("title", &ctx.job_title), ("who", &who), ("detail", &flat)]));
             (format!("{who} failed: {}\n{last}", res.why), true)
         }
     }
@@ -709,9 +710,9 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
 
 // ---------------------------------------------------------------- engine mode: requests and results on disk
 //
-// `qp.data/ekip/<job id>/istek/<tN>.json`   a request, written atomically by an MCP server;
-// `istek/<tN>.json.alindi`                  claimed by the engine (rename = claim);
-// `sonuc/<tN>.json`                         the result, written by the engine when the teammate ends.
+// `qp.data/team/<job id>/requests/<tN>.json` a request, written atomically by an MCP server;
+// `requests/<tN>.json.taken`                claimed by the engine (rename = claim);
+// `results/<tN>.json`                       the result, written by the engine when the teammate ends.
 // The teammates run in the long-lived engine process, so a lead that dies (quota!) does not take them along.
 
 const POLL: Duration = Duration::from_millis(300);
@@ -739,21 +740,21 @@ struct TaskResult {
 }
 
 fn job_dir(qp: &QueuePaths, job: &str) -> PathBuf {
-    qp.data.join("ekip").join(job)
+    qp.data.join("team").join(job)
 }
 fn request_dir(qp: &QueuePaths, job: &str) -> PathBuf {
-    job_dir(qp, job).join("istek")
+    job_dir(qp, job).join("requests")
 }
 fn result_dir(qp: &QueuePaths, job: &str) -> PathBuf {
-    job_dir(qp, job).join("sonuc")
+    job_dir(qp, job).join("results")
 }
 fn result_file(qp: &QueuePaths, job: &str, id: &str) -> PathBuf {
     result_dir(qp, job).join(format!("{id}.json"))
 }
 
-/// `t12.json` / `t12.json.alindi` -> 12
+/// `t12.json` / `t12.json.taken` -> 12
 fn task_number(file_name: &str) -> Option<u32> {
-    let stem = file_name.strip_suffix(".alindi").unwrap_or(file_name).strip_suffix(".json")?;
+    let stem = file_name.strip_suffix(".taken").unwrap_or(file_name).strip_suffix(".json")?;
     stem.strip_prefix('t')?.parse().ok()
 }
 
@@ -775,7 +776,7 @@ fn known_tasks(qp: &QueuePaths, job: &str) -> BTreeSet<u32> {
 fn with_job_lock<T>(qp: &QueuePaths, job: &str, f: impl FnOnce() -> T) -> T {
     let dir = job_dir(qp, job);
     let _ = std::fs::create_dir_all(&dir);
-    let lock = dir.join("kilit");
+    let lock = dir.join("lock");
     let start = Instant::now();
     loop {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
@@ -844,7 +845,7 @@ fn mark_collected(qp: &QueuePaths, job: &str, id: &str) {
 /// Role name of a request (claimed or not), for the lists.
 fn request_role(qp: &QueuePaths, job: &str, id: &str) -> String {
     let dir = request_dir(qp, job);
-    [format!("{id}.json"), format!("{id}.json.alindi")]
+    [format!("{id}.json"), format!("{id}.json.taken")]
         .iter()
         .find_map(|n| std::fs::read_to_string(dir.join(n)).ok())
         .and_then(|t| serde_json::from_str::<Request>(t.trim_start_matches('\u{feff}')).ok())
@@ -942,7 +943,7 @@ impl Members {
     /// Claims new requests (respecting `team.maxParallel` per job) and starts them.
     pub fn pump(&mut self) {
         self.running.retain(|(_, h)| !h.is_finished());
-        let Ok(jobs) = std::fs::read_dir(self.qp.data.join("ekip")) else { return };
+        let Ok(jobs) = std::fs::read_dir(self.qp.data.join("team")) else { return };
         let mut max_parallel: Option<usize> = None;
         for job in jobs.flatten().filter(|e| e.path().is_dir()) {
             let job_id = job.file_name().to_string_lossy().into_owned();
@@ -966,7 +967,7 @@ impl Members {
                 if max > 0 && self.running.iter().filter(|(j, _)| *j == job_id).count() >= max {
                     break;
                 }
-                let claimed = PathBuf::from(format!("{}.alindi", path.display()));
+                let claimed = PathBuf::from(format!("{}.taken", path.display()));
                 if std::fs::rename(&path, &claimed).is_err() {
                     continue; // someone else claimed it
                 }
@@ -992,7 +993,7 @@ fn spawn_member(ctx: Arc<Context>, claimed: PathBuf) -> std::thread::JoinHandle<
         let id = claimed
             .file_name()
             .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".json.alindi"))
+            .and_then(|n| n.strip_suffix(".json.taken"))
             .unwrap_or("t0")
             .to_string();
         let req = std::fs::read_to_string(&claimed)
@@ -1028,11 +1029,11 @@ pub fn takeover_text(qp: &QueuePaths, job_id: &str, cwd: &Path, from: &str) -> S
         .collect();
     let list = if tasks.is_empty() { "none".to_string() } else { tasks.join("; ") };
     let mut s = format!(
-        "DAWNRUN TAKEOVER: the previous lead ({from}) handed this job over because its quota ran low. Read .dawnrun/devir.md first if it exists (its content follows), check the files, then continue the job. Teammate tasks started earlier: {list}; collect them with `wait`.\n"
+        "DAWNRUN TAKEOVER: the previous lead ({from}) handed this job over because its quota ran low. Read .dawnrun/handover.md first if it exists (its content follows), check the files, then continue the job. Teammate tasks started earlier: {list}; collect them with `wait`.\n"
     );
-    if let Ok(devir) = std::fs::read_to_string(cwd.join(".dawnrun").join("devir.md")) {
+    if let Ok(devir) = std::fs::read_to_string(cwd.join(".dawnrun").join("handover.md")) {
         let devir: String = devir.trim_start_matches('\u{feff}').trim().chars().take(12_000).collect();
-        s.push_str(&format!("\n--- .dawnrun/devir.md ---\n{devir}\n"));
+        s.push_str(&format!("\n--- .dawnrun/handover.md ---\n{devir}\n"));
     }
     s
 }

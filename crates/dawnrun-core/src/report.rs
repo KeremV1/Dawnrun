@@ -1,4 +1,4 @@
-//! Run summary of a finished job, read back from its agent logs in `4 - KAYITLAR`.
+//! Run summary of a finished job, read back from its agent logs in `Logs`.
 //!
 //! Every agent run writes one JSONL log: the job's own agent `<id>-<stamp>.jsonl`, each team
 //! role `<id>-<role slug>-<stamp>.jsonl`. From those the report takes wall time, tokens, the
@@ -12,6 +12,7 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::i18n::{t, tf};
 use crate::manifest::Item;
 use crate::paths::QueuePaths;
 
@@ -434,24 +435,25 @@ pub fn job_report(qp: &QueuePaths, item: &Item) -> JobReport {
     }
 }
 
-/// "1 sa 5 dk", "12 dk", "40 sn".
+/// "1 h 5 min", "12 min", "40 s" (units follow the language).
 pub fn duration_text(secs: u64) -> String {
     let (h, m) = (secs / 3600, (secs % 3600) / 60);
     if h > 0 {
-        format!("{h} sa {m} dk")
+        tf("report.dur_hm", &[("h", &h.to_string()), ("m", &m.to_string())])
     } else if m > 0 {
-        format!("{m} dk")
+        tf("report.dur_m", &[("m", &m.to_string())])
     } else {
-        format!("{secs} sn")
+        tf("report.dur_s", &[("s", &secs.to_string())])
     }
 }
 
-/// "31,2 M", "840 B" (Turkish short scale).
+/// "31.2M", "840K" (short scale; the decimal mark follows the language).
 pub fn tokens_text(n: u64) -> String {
     if n >= 1_000_000 {
-        format!("{:.1} M", n as f64 / 1e6).replace('.', ",")
+        let v = format!("{:.1}", n as f64 / 1e6).replace('.', &t("report.decimal_mark"));
+        tf("report.tokens_m", &[("n", &v)])
     } else if n >= 1_000 {
-        format!("{} B", n / 1000)
+        tf("report.tokens_k", &[("n", &(n / 1000).to_string())])
     } else {
         n.to_string()
     }
@@ -462,25 +464,28 @@ pub fn one_line(r: &JobReport) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(w) = r.wall_secs {
         if r.idle_secs >= 120 {
-            parts.push(format!("{} ({} çalışma, {} bekleme)", duration_text(w), duration_text(w - r.idle_secs), duration_text(r.idle_secs)));
+            parts.push(tf(
+                "report.wall_idle",
+                &[("total", &duration_text(w)), ("work", &duration_text(w - r.idle_secs)), ("idle", &duration_text(r.idle_secs))],
+            ));
         } else {
             parts.push(duration_text(w));
         }
     }
-    for t in &r.totals {
-        let name = if t.agent == "claude" { "Claude" } else { "Codex" };
-        let mut s = format!("{name} {} iş {}", t.runs, duration_text(t.secs));
-        if let Some(u) = t.five_hour.used() {
-            s.push_str(&format!(" · 5 sa kotası +%{}", u.round() as i64));
+    for tot in &r.totals {
+        let name = if tot.agent == "claude" { "Claude" } else { "Codex" };
+        let mut s = tf("report.agent_runs", &[("agent", name), ("runs", &tot.runs.to_string()), ("time", &duration_text(tot.secs))]);
+        if let Some(u) = tot.five_hour.used() {
+            s.push_str(&tf("report.five_hour", &[("n", &(u.round() as i64).to_string())]));
         }
         parts.push(s);
     }
     let tok: u64 = r.totals.iter().map(|t| t.tokens.total()).sum();
     if tok > 0 {
-        parts.push(format!("{} token", tokens_text(tok)));
+        parts.push(tf("report.tokens", &[("n", &tokens_text(tok))]));
     }
     if r.peak_parallel > 1 {
-        parts.push(format!("aynı anda en çok {} ajan", r.peak_parallel));
+        parts.push(tf("report.peak", &[("n", &r.peak_parallel.to_string())]));
     }
-    format!("📊 \"{}\" özeti: {}", r.title, parts.join(" · "))
+    tf("report.summary", &[("title", &r.title), ("parts", &parts.join(" · "))])
 }
