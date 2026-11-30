@@ -1181,6 +1181,8 @@ mod tests {
             primary_resets_at: Some(now + reset_in),
             weekly_used,
             weekly_resets_at: Some(now + 86_400),
+            primary_window_mins: None,
+            weekly_window_mins: None,
             source: "live".into(),
             at: String::new(),
         }

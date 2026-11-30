@@ -77,14 +77,25 @@ fn limits_from(v: &Value, source: &str) -> Option<Limits> {
     let rl = v.pointer("/rateLimitsByLimitId/codex").filter(|x| !x.is_null()).or_else(|| v.get("rateLimits"))?;
     let primary = rl.get("primary").filter(|x| x.is_object())?;
     let secondary = rl.get("secondary").filter(|x| x.is_object());
-    Some(Limits {
+    let mins = |w: &Value| w.get("windowDurationMins").and_then(Value::as_i64);
+    let mut l = Limits {
         primary_used: primary.get("usedPercent")?.as_f64()?,
         primary_resets_at: primary.get("resetsAt").and_then(Value::as_i64),
         weekly_used: secondary.and_then(|s| s.get("usedPercent")).and_then(Value::as_f64),
         weekly_resets_at: secondary.and_then(|s| s.get("resetsAt")).and_then(Value::as_i64),
+        primary_window_mins: mins(primary),
+        weekly_window_mins: secondary.and_then(mins),
         source: source.to_string(),
         at: now_iso(),
-    })
+    };
+    // Some plans (Free, at times) get a single long window (a week or a month) instead of 5 hours + a week.
+    // It then also counts as the long window, so the weekly stop applies to it.
+    if secondary.is_none() && l.primary_window_mins.is_some_and(|m| m >= 24 * 60) {
+        l.weekly_used = Some(l.primary_used);
+        l.weekly_resets_at = l.primary_resets_at;
+        l.weekly_window_mins = l.primary_window_mins;
+    }
+    Some(l)
 }
 
 fn describe_item(item: &Value) -> Option<String> {
@@ -759,4 +770,34 @@ pub fn read_limits(launcher: &Launcher) -> Option<Limits> {
     let _ = child.kill();
     let _ = child.wait();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn five_hour_and_weekly_windows_keep_their_lengths() {
+        let v = json!({ "rateLimits": {
+            "primary": { "usedPercent": 30.0, "resetsAt": 100, "windowDurationMins": 300 },
+            "secondary": { "usedPercent": 60.0, "resetsAt": 200, "windowDurationMins": 10080 } } });
+        let l = limits_from(&v, "live").unwrap();
+        assert_eq!((l.primary_used, l.weekly_used), (30.0, Some(60.0)));
+        assert_eq!((l.primary_window_mins, l.weekly_window_mins), (Some(300), Some(10080)));
+    }
+
+    #[test]
+    fn a_single_long_window_also_counts_as_the_weekly_one() {
+        let v = json!({ "rateLimits": { "primary": { "usedPercent": 12.0, "resetsAt": 500, "windowDurationMins": 43200 }, "secondary": null } });
+        let l = limits_from(&v, "live").unwrap();
+        assert_eq!((l.weekly_used, l.weekly_resets_at, l.weekly_window_mins), (Some(12.0), Some(500), Some(43200)));
+    }
+
+    #[test]
+    fn a_single_short_window_leaves_weekly_empty() {
+        let v = json!({ "rateLimits": { "primary": { "usedPercent": 5.0, "windowDurationMins": 300 } } });
+        let l = limits_from(&v, "live").unwrap();
+        assert_eq!((l.weekly_used, l.weekly_window_mins), (None, None));
+    }
 }

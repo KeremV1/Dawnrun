@@ -157,6 +157,12 @@ pub struct Limits {
     pub primary_resets_at: Option<i64>,
     pub weekly_used: Option<f64>,
     pub weekly_resets_at: Option<i64>,
+    /// Length of the first window in minutes (Codex reports it; e.g. 300 = 5 hours). None = not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_window_mins: Option<i64>,
+    /// Length of the long window in minutes (e.g. 10080 = a week). None = not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_window_mins: Option<i64>,
     /// "probe" | "run" | "live" | "statusline"
     pub source: String,
     /// ISO 8601 time of the reading

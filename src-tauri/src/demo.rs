@@ -90,11 +90,15 @@ pub fn snapshot(dir: &str) -> Snapshot {
             codex: Some(AgentQuota {
                 five_hour: QuotaWindow { left: Some(62.0), resets: Some(json!(now + 2 * 3600 + 14 * 60)) },
                 weekly: QuotaWindow { left: Some(71.0), resets: Some(json!(now + 6 * 86400)) },
+                five_hour_mins: Some(300),
+                weekly_mins: Some(10080),
                 read_at: Some(now),
             }),
             claude: Some(AgentQuota {
                 five_hour: QuotaWindow { left: Some(18.0), resets: Some(json!(now + 47 * 60)) },
                 weekly: QuotaWindow { left: Some(33.0), resets: Some(json!(now + 2 * 86400 + 5 * 3600)) },
+                five_hour_mins: None,
+                weekly_mins: None,
                 read_at: Some(now),
             }),
         },

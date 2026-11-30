@@ -53,6 +53,9 @@ button { font: inherit; color: inherit; }
 .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 .tag { font-size: 12px; font-weight: 600; color: var(--accent-text); background: var(--accent-soft); padding: 2px 8px; border-radius: 10px; }
 .titlebar-right { display: flex; align-items: center; gap: 10px; }
+/* macOS: the system traffic lights sit at the top left of the overlay title bar */
+[data-os="mac"] .titlebar { padding-left: 84px; padding-right: 20px; }
+[data-os="mac"] .winctl { display: none; }
 .pill { display: flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 16px; background: var(--surface-2); color: var(--soft); font-weight: 600; }
 .update-pill { border: 0; cursor: pointer; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
 .update-pill:hover { filter: brightness(1.08); }
@@ -548,3 +551,13 @@ button.mic.recording, .drawer .mic.recording { color: var(--bad); border-color: 
 .update-progress { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .update-progress .bar > i { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 .update-actions { display: inline-flex; gap: 8px; }
+
+/* agent status: chip + (i) that explains what to do; plan name next to the agent */
+.astat-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.info-btn { width: 18px; height: 18px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; font-style: italic; line-height: 1; display: inline-grid; place-items: center; cursor: pointer; }
+.info-btn:hover, .info-btn[aria-expanded="true"] { color: var(--text); border-color: var(--muted); background: var(--surface-2); }
+.info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.info-pop { position: fixed; z-index: 80; max-width: 320px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: 12px; }
+.info-pop .agent-hint { flex-direction: column; align-items: flex-start; gap: 8px; color: var(--soft); }
+.info-pop .agent-hint-acts { display: flex; gap: 12px; }
+.plan-tag { font-size: 12px; font-weight: 600; color: var(--muted); }

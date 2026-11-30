@@ -8,7 +8,27 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [0.5.0]
 
-The first version delivered through the in-app update of 0.4.0. No other changes.
+The first version delivered through the in-app update of 0.4.0.
+
+### Added
+
+- "Translate to English" in the new-job window. It uses whichever agent can run (Claude Haiku or a
+  small Codex model) and skips agents that are off, signed out or without a plan.
+- The plan name (Free, Plus, Pro, Max…) next to each agent in the quota card.
+
+### Changed
+
+- Quota rows are named after the window the agent reports (5-hour, weekly, monthly…), and a window
+  the plan does not have is not shown. A single long window (some Free plans) also counts as the
+  weekly one.
+- Agent problems are a short status with a small (i) that explains what to do, instead of a hint
+  text in the card. An agent whose sign-in could not be read shows "Installed", not "Ready".
+
+### Fixed
+
+- macOS: the window has the system's rounded corners, shadow and traffic lights.
+- macOS: the dictate button works again after a dialog was closed (the web view becomes the first
+  responder before Dictation starts).
 
 ## [0.4.0]
 

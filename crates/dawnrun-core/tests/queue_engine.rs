@@ -137,6 +137,8 @@ fn lim(primary_used: f64, weekly_used: f64) -> Limits {
         primary_resets_at: Some(now + 3600),
         weekly_used: Some(weekly_used),
         weekly_resets_at: Some(now + 86_400),
+        primary_window_mins: None,
+        weekly_window_mins: None,
         source: "live".into(),
         at: String::new(),
     }

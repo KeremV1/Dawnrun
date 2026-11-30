@@ -26,6 +26,9 @@ pub struct QuotaWindow {
 pub struct AgentQuota {
     pub five_hour: QuotaWindow,
     pub weekly: QuotaWindow,
+    /// Window lengths in minutes when the agent reports them (Codex): the card names the rows after them.
+    pub five_hour_mins: Option<i64>,
+    pub weekly_mins: Option<i64>,
     /// When the numbers were read (file time, unix seconds).
     pub read_at: Option<u64>,
 }
@@ -131,6 +134,8 @@ fn quota_from(path: &Path) -> Option<AgentQuota> {
     Some(AgentQuota {
         five_hour: QuotaWindow { left: Some(left(used5, r5)), resets: v.get("primaryResetsAt").cloned() },
         weekly: QuotaWindow { left: num(&v, "weeklyUsed").map(|u| left(u, rw)), resets: v.get("weeklyResetsAt").cloned() },
+        five_hour_mins: v.get("primaryWindowMins").and_then(Value::as_i64),
+        weekly_mins: v.get("weeklyWindowMins").and_then(Value::as_i64),
         read_at: file_time(path),
     })
 }
@@ -429,7 +434,7 @@ struct Translation {
 /// more of its 5-hour window left; the other one is tried when the first fails.
 /// `mode`: "whole" (the prompt itself) or "addition" (notes to append; the job's prompt is the context).
 #[tauri::command]
-async fn translate_text(dir: String, id: Option<String>, text: String, mode: String) -> Result<Translation, String> {
+async fn translate_text(dir: String, id: Option<String>, text: String, mode: String, cache: tauri::State<'_, AgentStatusCache>) -> Result<Translation, String> {
     use dawnrun_core::agents::{self, Launcher};
     use dawnrun_core::translate;
     let mode = translate::Mode::parse(&mode).ok_or_else(|| t("err.translate_mode"))?;
@@ -437,6 +442,15 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
         return Err(t("err.translate_empty"));
     }
     let qp = queue(&dir)?;
+    // Skip an agent that is turned off, or that the last status check found signed out or without a plan.
+    let settings = dawnrun_core::defaults::Settings::load(&qp);
+    let last = cache.0.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|(_, _, s)| s.clone());
+    let usable = |name: &str| {
+        let on = if name == "codex" { settings.agents.codex.enabled } else { settings.agents.claude.enabled };
+        let st = last.as_ref().map(|s| if name == "codex" { &s.codex } else { &s.claude });
+        on && st.is_none_or(|s| s.signed_in != Some(false) && s.plan_ok != Some(false))
+    };
+    let (use_codex, use_claude) = (usable("codex"), usable("claude"));
     tauri::async_runtime::spawn_blocking(move || {
         let context = match (&mode, &id) {
             (translate::Mode::Addition, Some(id)) => manifest::read(&qp)
@@ -450,8 +464,8 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
             _ => String::new(),
         };
         let request = translate::request(mode, &text, &context);
-        let codex = agents::find_for("codex", &qp);
-        let claude = agents::find_for("claude", &qp);
+        let codex = agents::find_for("codex", &qp).filter(|_| use_codex);
+        let claude = agents::find_for("claude", &qp).filter(|_| use_claude);
         let left = |q: Option<AgentQuota>| q.and_then(|q| q.five_hour.left);
         let order = translate::pick(codex.as_ref().map(|_| left(codex_quota(&qp))), claude.as_ref().map(|_| left(claude_quota(&qp))));
         if order.is_empty() {
@@ -754,17 +768,27 @@ fn dictate(app: tauri::AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        // AppKit wants the main thread; `startDictation:` travels the responder chain to the focused web view.
-        app.run_on_main_thread(|| {
-            use objc2::runtime::{AnyObject, Bool};
-            use objc2::{class, msg_send, sel};
-            // SAFETY: NSApplication exists once Tauri runs; the nil target sends the action to the first responder.
-            unsafe {
-                let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                let none: *mut AnyObject = std::ptr::null_mut();
-                let _: Bool = msg_send![ns_app, sendAction: sel!(startDictation:), to: none, from: none];
-            }
-        })
+        // `startDictation:` travels the responder chain from the window's first responder. After a dialog
+        // closes or the window regains focus, AppKit's first responder may no longer be the web view (the DOM
+        // focus alone does not move it), so make the web view first responder before sending the action.
+        use tauri::Manager;
+        let window = app.get_webview_window("main").ok_or_else(|| t("err.no_dictation"))?;
+        window
+            .with_webview(|wv| {
+                use objc2::runtime::{AnyObject, Bool};
+                use objc2::{class, msg_send, sel};
+                // SAFETY: with_webview runs on the main thread; the pointers are the live WKWebView and its NSWindow.
+                unsafe {
+                    let web = wv.inner() as *mut AnyObject;
+                    let ns_window = wv.ns_window() as *mut AnyObject;
+                    if !web.is_null() && !ns_window.is_null() {
+                        let _: Bool = msg_send![ns_window, makeFirstResponder: web];
+                    }
+                    let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let none: *mut AnyObject = std::ptr::null_mut();
+                    let _: Bool = msg_send![ns_app, sendAction: sel!(startDictation:), to: none, from: none];
+                }
+            })
         .map_err(|e| e.to_string())
     }
     #[cfg(not(any(windows, target_os = "macos")))]

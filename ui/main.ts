@@ -22,7 +22,7 @@ interface Item {
   tasks: { started: number; done: number; failed: number } | null;
 }
 interface QuotaWindow { left: number | null; resets: number | string | null }
-interface AgentQuota { fiveHour: QuotaWindow; weekly: QuotaWindow; readAt: number | null }
+interface AgentQuota { fiveHour: QuotaWindow; weekly: QuotaWindow; fiveHourMins?: number | null; weeklyMins?: number | null; readAt: number | null }
 interface EventView { time: string; text: string; agent: Agent | null }
 interface Snapshot {
   dir: string; demo: boolean; running: boolean; note: string | null; items: Item[];
@@ -42,6 +42,8 @@ function handedText(from: string | null | undefined): string {
 const isOn = (a: Agent) => settings.agents[a]?.enabled ?? true;
 const OFF = (a: Agent) => t('agent.offTip', { agent: AGENT_NAME[a] });
 const win = getCurrentWindow();
+// macOS draws its own rounded window frame and traffic lights (tauri.macos.conf.json: Overlay title bar).
+if (/Mac OS X|Macintosh/i.test(navigator.userAgent)) document.documentElement.dataset.os = 'mac';
 let dir = '';
 let snap: Snapshot | null = null;
 let lastRowsKey = '';
@@ -127,11 +129,17 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
   host.append(head);
   host.classList.toggle('inactive', !isOn(agent));
   host.title = isOn(agent) ? '' : OFF(agent);
-  head.insertBefore(statusChip(agent), head.querySelector('.badge'));
-  const hint = snap?.demo ? null : agentHint(agent);
-  if (hint) { host.append(hint); return; }
+  head.insertBefore(statusWithInfo(agent), head.querySelector('.badge'));
+  const s = agentStatus?.[agent];
+  if (s?.plan) head.insertBefore(el('span', 'plan-tag', planName(s.plan)), head.querySelector('.badge'));
+  const st = agentState(agent);
+  // An agent that can't run has no quota to show; the (i) next to its status says what to do.
+  if (!snap?.demo && (st === 'missing' || st === 'signedOut' || st === 'noPlan')) return;
   if (!q) { host.append(el('div', 'quota-empty', t('quota.notRead'))); return; }
-  host.append(quotaRow(t('quota.fiveHour'), q.fiveHour, false), quotaRow(t('quota.weekly'), q.weekly, true));
+  // One long window only (some plans): it is also stored as the weekly one, so show it once.
+  const singleLong = (q.fiveHourMins ?? 0) >= 1440;
+  if (!singleLong) host.append(quotaRow(windowLabel(q.fiveHourMins, 'quota.fiveHour'), q.fiveHour, false));
+  if (q.weekly.left !== null || !q.fiveHourMins) host.append(quotaRow(windowLabel(q.weeklyMins, 'quota.weekly'), q.weekly, true));
 }
 
 // ---------------------------------------------------------------- agent status (installed / signed in)
@@ -141,7 +149,7 @@ interface AgentStatus {
   plan: string | null; planOk: boolean | null;
 }
 type AgentStatuses = Record<Agent, AgentStatus>;
-type AgentState = 'off' | 'missing' | 'signedOut' | 'noPlan' | 'ready' | 'checking';
+type AgentState = 'off' | 'missing' | 'signedOut' | 'noPlan' | 'found' | 'ready' | 'checking';
 const INSTALL_URL: Record<Agent, string> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
 const PLANS_URL = 'https://claude.com/pricing';
 const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude' };
@@ -159,6 +167,8 @@ function agentState(a: Agent, enabled = isOn(a)): AgentState {
   if (!s.installed || s.customPathInvalid) return 'missing';
   if (s.signedIn === false) return 'signedOut';
   if (s.planOk === false) return 'noPlan';
+  // Sign-in could not be read (older CLI, slow first start): installed, but not claimed to be ready.
+  if (s.signedIn === null && s.planOk !== true) return 'found';
   return 'ready';
 }
 const isMissing = (a: Agent) => { const s = agentStatus?.[a]; return !!s && (!s.installed || s.customPathInvalid); };
@@ -184,6 +194,61 @@ function statusChip(a: Agent, enabled = isOn(a)) {
   const tip = st === 'off' ? OFF(a) : agentStatus?.[a].detail ?? '';
   if (tip) c.title = tip;
   return c;
+}
+/** The status chip plus, when something needs doing, a small (i) that shows what (on hover, focus or click). */
+function statusWithInfo(a: Agent, enabled = isOn(a)) {
+  const wrap = el('span', 'astat-wrap');
+  wrap.append(statusChip(a, enabled));
+  const content = enabled && !agentChecking ? agentHint(a) : null;
+  if (content) wrap.append(infoTip(content));
+  return wrap;
+}
+let tipOpen: { pop: HTMLElement; btn: HTMLElement } | null = null;
+function closeTip() { tipOpen?.pop.remove(); tipOpen?.btn.setAttribute('aria-expanded', 'false'); tipOpen = null; }
+function infoTip(content: HTMLElement) {
+  const btn = el('button', 'info-btn', 'i');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', t('agent.info'));
+  btn.setAttribute('aria-expanded', 'false');
+  let hideTimer = 0;
+  const show = () => {
+    window.clearTimeout(hideTimer);
+    if (tipOpen?.btn === btn) return;
+    closeTip();
+    const pop = el('div', 'info-pop');
+    pop.setAttribute('role', 'tooltip');
+    pop.append(content);
+    document.body.append(pop);
+    const r = btn.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
+    const below = r.bottom + 8;
+    pop.style.top = `${below + pop.offsetHeight > window.innerHeight - 8 ? r.top - pop.offsetHeight - 8 : below}px`;
+    pop.onmouseenter = () => window.clearTimeout(hideTimer);
+    pop.onmouseleave = () => { hideTimer = window.setTimeout(closeTip, 180); };
+    tipOpen = { pop, btn };
+    btn.setAttribute('aria-expanded', 'true');
+  };
+  btn.onmouseenter = show;
+  btn.onfocus = show;
+  btn.onmouseleave = () => { hideTimer = window.setTimeout(() => { if (tipOpen?.btn === btn) closeTip(); }, 180); };
+  btn.onclick = (e) => { e.stopPropagation(); if (tipOpen?.btn === btn) closeTip(); else show(); };
+  return btn;
+}
+document.addEventListener('click', (e) => { if (tipOpen && !tipOpen.pop.contains(e.target as Node) && e.target !== tipOpen.btn) closeTip(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipOpen) closeTip(); });
+window.addEventListener('blur', () => closeTip());
+/** A row label from the window length the agent reports (Codex), else the usual name. */
+function windowLabel(mins: number | null | undefined, fallback: MessageKey): string {
+  if (!mins) return t(fallback);
+  if (mins % 1440 === 0) {
+    const d = mins / 1440;
+    if (d === 7) return t('quota.weekly');
+    if (d >= 28 && d <= 31) return t('quota.monthly');
+    return t('quota.days', { n: d });
+  }
+  const h = Math.round(mins / 60);
+  return h === 5 ? t('quota.fiveHour') : t('quota.hours', { n: h });
 }
 async function checkAgents(recheck: boolean): Promise<void> {
   if (!dir || agentChecking) return;
@@ -237,12 +302,15 @@ function agentHint(a: Agent, withCheck = true): HTMLElement | null {
   if (acts.childElementCount) box.append(acts);
   return box;
 }
+/** "Free", "Plus", "Max", "API billing". */
+function planName(plan: string): string {
+  if (plan === 'api') return t('agent.plan.api');
+  return plan === 'free' ? t('agent.plan.free') : plan.charAt(0).toUpperCase() + plan.slice(1);
+}
 /** "Pro plan", "Free plan", "API billing"; empty when the plan is unknown. */
 function planLabel(s: AgentStatus): string {
   if (!s.plan) return '';
-  if (s.plan === 'api') return t('agent.plan.api');
-  const name = s.plan === 'free' ? t('agent.plan.free') : s.plan.charAt(0).toUpperCase() + s.plan.slice(1);
-  return t('agent.planLine', { plan: name });
+  return s.plan === 'api' ? t('agent.plan.api') : t('agent.planLine', { plan: planName(s.plan) });
 }
 function sourceLabel(s: AgentStatus): string {
   switch (s.source) {
@@ -1310,7 +1378,23 @@ function openComposer() {
     const picked = await open({ multiple: true, title: t('composer.pickTitle'), filters: [{ name: t('dialog.promptFilter'), extensions: PROMPT_EXTS }] });
     await addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
   };
-  tools.append(dictateButton(ta), fromFile);
+  // Translate the prompt into English with whichever agent can run (Claude Haiku or a small Codex model).
+  const trBtn = el('button', '', t('prompt.translate')); trBtn.title = t('prompt.translateTip');
+  const trUndo = el('button', 'link-btn', t('prompt.undoTranslation')); trUndo.hidden = true;
+  const trNote = el('span', 'muted small tr-note');
+  let beforeTr = '';
+  trBtn.onclick = async () => {
+    if (!ta.value.trim()) { toast(t('prompt.nothingToTranslate')); return; }
+    trBtn.disabled = true; ta.readOnly = true; trNote.textContent = t('prompt.translating');
+    try {
+      const r = await invoke<{ text: string; by: string }>('translate_text', { dir, id: null, text: ta.value, mode: 'whole' });
+      beforeTr = ta.value; ta.value = r.text; ta.dispatchEvent(new Event('input')); trUndo.hidden = false;
+      trNote.textContent = t('prompt.translatedBy', { by: r.by });
+    } catch (e) { trNote.textContent = ''; toast(String(e)); }
+    finally { trBtn.disabled = false; ta.readOnly = false; }
+  };
+  trUndo.onclick = () => { ta.value = beforeTr; ta.dispatchEvent(new Event('input')); trUndo.hidden = true; trNote.textContent = t('prompt.translationUndone'); };
+  tools.append(dictateButton(ta), trBtn, trUndo, fromFile, trNote);
   ps.append(ph, ta, tools);
   body.append(ps);
 
@@ -1900,15 +1984,11 @@ function showSettings() {
         const s = agentStatus?.[ag];
         const card = el('div', `acard ${ag}${c.enabled ? '' : ' off'}`);
         const line = el('div', 'acard-head');
-        line.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]), statusChip(ag, c.enabled), el('span', 'grow'),
+        line.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]), statusWithInfo(ag, c.enabled), el('span', 'grow'),
           toggle(c.enabled, `${AGENT_NAME[ag]} · ${t('settings.agents.enabled')}`, (v) => { c.enabled = v; draw(); }));
         card.append(line);
-        const hint = c.enabled ? agentHint(ag, false) : null;
-        if (hint) card.append(hint);
-        else {
-          const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(s)].filter(Boolean).join(' · ') : '';
-          if (info) card.append(el('div', 'muted small', info));
-        }
+        const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(s)].filter(Boolean).join(' · ') : '';
+        if (info) card.append(el('div', 'muted small', info));
         const shown = c.path || s?.path || '';
         card.append(pathRow(shown, t('common.change'), async () => {
           const f = await open({ multiple: false, directory: false, title: t('agent.path.pickTitle', { agent: AGENT_NAME[ag] }) });

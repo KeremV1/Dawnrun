@@ -82,6 +82,8 @@ fn limits_from(info: &Value, source: &str) -> Option<Limits> {
         primary_resets_at: as_unix(five.and_then(|f| f.get("resetsAt"))),
         weekly_used: pct(week.and_then(|f| f.get("utilization"))),
         weekly_resets_at: as_unix(week.and_then(|f| f.get("resetsAt"))),
+        primary_window_mins: None,
+        weekly_window_mins: None,
         source: source.to_string(),
         at: now_iso(),
     })
@@ -106,6 +108,8 @@ pub fn limits_from_statusline(input: &Value) -> Option<Limits> {
         primary_resets_at: as_unix(five.and_then(|f| f.get("resets_at"))),
         weekly_used: used(week),
         weekly_resets_at: as_unix(week.and_then(|f| f.get("resets_at"))),
+        primary_window_mins: None,
+        weekly_window_mins: None,
         source: "statusline".into(),
         at: now_iso(),
     })
@@ -687,6 +691,8 @@ fn limits_from_usage(report: &Value) -> Option<Limits> {
         primary_resets_at: reset(session),
         weekly_used: pct(weekly),
         weekly_resets_at: reset(weekly),
+        primary_window_mins: None,
+        weekly_window_mins: None,
         source: "usage".into(),
         at: now_iso(),
     })
