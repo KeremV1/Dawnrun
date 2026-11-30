@@ -1,0 +1,24 @@
+{
+  "name": "dawnrun",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node node_modules/vite/bin/vite.js",
+    "build": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/vite/bin/vite.js build",
+    "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/plugin-dialog": "2.8.3",
+    "@tauri-apps/plugin-opener": "2.7.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.3",
+    "typescript": "7.0.2",
+    "vite": "8.3.4"
+  },
+  "//": "Tools are called through node directly: npm .bin shims break when the path contains \"&\"."
+}

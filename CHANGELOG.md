@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to Dawnrun are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.3.0]
+
+Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
+
+### Added
+
+- Desktop app (Tauri 2 shell, Rust engine in `dawnrun-core`, TypeScript UI) with light and dark themes.
+- Two agents behind one queue: Codex (through `codex app-server`) and Claude Code (`claude -p`
+  stream-json), each on your own subscription.
+- Parallel jobs: several prompts run at the same time in independent slots.
+- Live quota for both agents. When quota runs low the queue waits for the reset, or hands the job to
+  the other agent.
+- Keeps the computer awake while the queue runs.
+- Teams: a lead agent delegates work to Codex and Claude teammates through Dawnrun's built-in MCP
+  server. Teammates run inside the engine, so they survive if the lead stops. If the lead is
+  switched, the replacement picks up from a handover note in `.dawnrun/devir.md`.
+- Version snapshots of the work folder before and after each job.
+- Attachments for prompts: images, PDF and docx files.
+- Settings for quota thresholds and other behaviour.
+- CI on Windows, macOS and Linux, and a release workflow that builds installers (NSIS and MSI,
+  dmg, AppImage and deb).
+
+### Notes
+
+- The window text is Turkish for now; an English interface is on the roadmap.
+- Installers are not code-signed yet.
+
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KeremV1/Dawnrun/releases/tag/v0.3.0

@@ -1,0 +1,173 @@
+<p align="center">
+  <img src="assets/dawnrun-256.png" alt="Dawnrun logo" width="96">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-light.png">
+    <img src="docs/media/hero-dark.png" alt="Dawnrun main window with a running queue" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <b>Queue prompts for AI coding agents and let them run overnight.</b><br>
+  Quota-aware, parallel, and it keeps your PC awake. Works with Codex and Claude Code.
+</p>
+
+<p align="center">
+  <a href="https://github.com/KeremV1/Dawnrun/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/KeremV1/Dawnrun?label=download&style=flat-square&color=5B3FA8"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5A5F6E?style=flat-square">
+  <img alt="Agents" src="https://img.shields.io/badge/agents-Codex%20%C2%B7%20Claude%20Code-5B3FA8?style=flat-square">
+  <img alt="Status" src="https://img.shields.io/badge/status-early%20preview-F0794A?style=flat-square">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4F46E5?style=flat-square"></a>
+</p>
+
+---
+
+# Dawnrun
+
+You have a list of things for your coding agent to do. You would rather not paste them in one by one and watch the usage meter. **Dawnrun** takes the list and works through it unattended.
+
+You add jobs to a queue. A job is a prompt plus optional attachments. Dawnrun runs each one through the agent's **own official command-line tool, signed in with your own subscription**. It does not use API keys and never touches your credentials.
+
+> **Early preview.** Dawnrun works and is used daily, but it is young. The interface is Turkish for now; an English interface is planned. Please [open an issue](https://github.com/KeremV1/Dawnrun/issues) for bugs and ideas.
+
+## Highlights
+
+- **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write or dictate them in the window. Attach images, PDFs or any other file.
+- **Quota-aware.** Dawnrun reads both agents' 5-hour and weekly limits live, at no cost. When quota runs low it waits, then resumes the **same conversation** after the reset. Optionally it hands waiting jobs to the other agent instead. Thresholds are set per agent in Settings.
+- **Parallel.** Run 1 to 5 jobs at once. Only one job runs per folder at a time, so two agents never edit the same files.
+- **Teams.** A lead agent splits a job across teammates of either agent, in parallel. See [Teams](#teams).
+- **Version snapshots.** Your working folder is snapshotted before and after every job, so you can see what changed, export a version, or roll back. See [Version snapshots](#version-snapshots).
+- **Keeps the computer awake** while the queue runs. The queue keeps going if you close the window.
+- **Run summary per job:** duration, tokens, quota used, and a timeline of the lead and its teammates.
+- **Light and dark themes.**
+
+## Download
+
+Get the latest version from **[Releases](https://github.com/KeremV1/Dawnrun/releases/latest)**:
+
+| System | Package |
+| --- | --- |
+| Windows 10/11 (x64) | Windows installer (primary platform, tested) |
+| macOS | `.dmg` (built by CI, less tested) |
+| Linux | AppImage / `.deb` (built by CI, less tested) |
+
+Node.js is **not** needed to run Dawnrun.
+
+## Requirements
+
+You need at least one of these installed and signed in:
+
+- **Codex**: the Codex desktop app, or the Codex extension for VS Code. Dawnrun talks to it through `codex app-server`.
+- **Claude Code**: the `claude` command-line tool. Dawnrun runs it with `claude -p`.
+
+You also need **Git** if you want [version snapshots](#version-snapshots).
+
+## How it works
+
+1. Add jobs in the window: a prompt, optional attachments, a working folder, and the agent, model and effort to use.
+2. Press Start. Dawnrun checks the live quota and begins, or tells you when it will begin.
+3. Each job runs as **one conversation in the agent's own history**, so you can open and read it later in the Codex app or in Claude Code.
+4. When the quota is low, Dawnrun pauses, waits for the reset, and continues the same conversation.
+5. Finished jobs get a run summary and a version snapshot.
+
+The queue lives in `%USERPROFILE%\Dawnrun` by default. Its folders have Turkish names:
+
+| Folder | Meaning |
+| --- | --- |
+| `1 - BEKLEYEN` | waiting |
+| `2 - DEVAM EDİYOR` | running, or paused mid-job |
+| `3 - BİTTİ` | done |
+| `4 - KAYITLAR` | logs and run reports |
+| `Projeler` | working folders for jobs |
+
+## Quota and handover
+
+Dawnrun reads the 5-hour and weekly windows from Codex (its rate-limit read) and from Claude Code (`/usage`). Neither read spends quota; only if one fails does a tiny fallback request run (at most every 10 minutes).
+
+- **Wait and resume.** Below your threshold, jobs wait. After the reset they continue in the same conversation, with the context they already had.
+- **Hand over.** If you turn it on, a waiting job can move to the other agent instead of waiting. The new agent gets a hand-over note describing where the job stands.
+- **Per-agent thresholds** are in Settings.
+
+<p align="center">
+  <img src="docs/media/settings.png" alt="Settings: quota thresholds and handover" width="80%">
+</p>
+
+## Teams
+
+A job can have a team. The **lead** is Codex or Claude Code, with any model and effort. It delegates parts of the work to **teammates** of either agent, and they run in parallel.
+
+- The lead gets three tools from Dawnrun's built-in MCP server: `delegate`, `wait` and `team`.
+- Teammates are started and supervised by Dawnrun's engine, not by the lead. They **keep working when the lead stops**, for example when it hits its quota.
+- Near the quota limit a **fallback lead** takes over, using a hand-over note.
+- A **Suggest a team from the prompt** button proposes a team for a job.
+
+<p align="center">
+  <img src="docs/media/team.png" alt="Team panel: a lead and its teammates" width="80%">
+</p>
+
+## Version snapshots
+
+Dawnrun snapshots a job's working folder **before and after every job**. The snapshots live in a private git repository inside a `.dawnrun/` folder, so your own `.git` is never touched.
+
+- See which files a job changed.
+- **Export** any version to a separate folder.
+- **Restore** a version. Restoring is itself reversible.
+
+<p align="center">
+  <img src="docs/media/snapshots.png" alt="Version snapshots of a job's folder" width="80%">
+</p>
+
+## Safety
+
+Read this before you queue anything.
+
+- Agents run **unattended with approvals turned off**, inside the folders you choose. They can edit and delete files there and run commands. Review what you queue, and point jobs at folders you are happy for an agent to change.
+- Dawnrun only launches the official command-line tools under **your own login**. It does not read, store or send your credentials.
+- Check the terms of your subscription plans. You are responsible for how you use them and for what the agents do.
+- Dawnrun is an independent project. It is not affiliated with or endorsed by OpenAI or Anthropic. "Codex" and "Claude" are trademarks of their respective owners and are named here only to describe compatibility.
+
+## Building from source
+
+Requirements: Rust (stable; the MSVC toolchain plus Visual Studio Build Tools on Windows), Node.js 20+, and on Linux the Tauri 2 system packages (WebKitGTK 4.1).
+
+```sh
+npm ci
+npm run tauri dev       # run in development mode
+npm run tauri build     # build an installer for your system
+```
+
+Handy extras:
+
+- `DAWNRUN_DEMO=1 npm run tauri dev` opens the app with sample data.
+- `DAWNRUN_THEME=light|dark` forces a theme.
+- `cargo test -p dawnrun-core`, `cargo clippy --workspace -- -D warnings` and `npm run typecheck` run the checks.
+
+If the path of your checkout contains an `&`, npm's `.bin` shims break. The npm scripts call `node node_modules/...` directly for that reason, so use `npm run` and avoid `npx`.
+
+## FAQ
+
+**Does it use the API?** No. It drives the official CLIs under your own subscription login.
+
+**Does it work with only one agent installed?** Yes. Handover and mixed teams need both.
+
+**What happens if I close the window?** The queue keeps running. Reopen the window to see its state.
+
+**Where are my conversations?** In each agent's own history, one conversation per job.
+
+**Which languages does the interface support?** Turkish today. English is planned.
+
+## Roadmap
+
+- [ ] English interface (the window is Turkish today)
+- [ ] Wider testing on macOS and Linux
+- [ ] Signed installers and auto-update
+
+## Contributing
+
+Issues and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

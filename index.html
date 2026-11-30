@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dawnrun</title>
+    <link rel="stylesheet" href="/ui/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <img id="logo" alt="" width="30" height="30" />
+          <span class="brand-name" data-tauri-drag-region>Dawnrun</span>
+          <span id="demo-tag" class="tag" hidden>örnek veri</span>
+        </div>
+        <div class="titlebar-right">
+          <div id="pill" class="pill"><span class="pill-dot"></span><span id="pill-text">Duruyor</span></div>
+          <button id="btn-settings" class="settings-btn" title="Ayarlar: kota eşikleri, ajanlar, ekip, tema ve dil">⚙ Ayarlar</button>
+          <div class="winctl">
+            <button id="win-min" title="Simge durumuna küçült" aria-label="Küçült"><svg viewBox="0 0 10 10"><path d="M1 5h8" /></svg></button>
+            <button id="win-max" title="Ekranı kapla / geri al" aria-label="Büyüt"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" /></svg></button>
+            <button id="win-close" class="close" title="Kapat" aria-label="Kapat"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg></button>
+          </div>
+        </div>
+      </header>
+
+      <p id="banner" class="banner" hidden></p>
+
+      <section class="cards">
+        <article class="card progress-card">
+          <div class="ring">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <defs>
+                <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="var(--accent)" /><stop offset="1" stop-color="var(--accent-2)" />
+                </linearGradient>
+              </defs>
+              <circle class="ring-track" cx="50" cy="50" r="43" />
+              <circle id="ring-fill" class="ring-fill" cx="50" cy="50" r="43" />
+            </svg>
+            <span id="pct" class="ring-pct">%0</span>
+          </div>
+          <div class="progress-text">
+            <span class="cap">Genel ilerleme</span>
+            <strong id="count">0 / 0 iş</strong>
+            <span id="now-text" class="muted ellipsis">Henüz başlamadı</span>
+          </div>
+        </article>
+
+        <article class="card quota-card">
+          <div class="quota-head">
+            <span class="cap">Kota · kullanılan</span>
+            <span class="quota-tools"><span id="quota-age" class="muted small"></span><button id="quota-refresh" class="link-btn" title="Şimdi oku · ikisi de ücretsiz okunur (Codex kota sorgusu, Claude /usage)">↻</button></span>
+          </div>
+          <div class="quota-cols">
+            <div class="quota-col" data-agent="codex" id="quota-codex"></div>
+            <div class="quota-sep"></div>
+            <div class="quota-col" data-agent="claude" id="quota-claude"></div>
+          </div>
+        </article>
+      </section>
+
+      <main class="main">
+        <article class="card table-card">
+          <div class="thead row-grid">
+            <span>SIRA</span><span>İŞ</span><span>MODEL</span><span>İLERLEME</span><span class="right">DENEME</span><span>DURUM</span><span></span>
+          </div>
+          <div id="rows" class="rows"></div>
+        </article>
+
+        <article class="card events-card">
+          <div class="events-head">
+            <span class="cap">SON OLAYLAR</span>
+            <span class="legend"><i class="dot codex"></i>Codex <i class="dot claude"></i>Claude</span>
+          </div>
+          <div id="events" class="events"></div>
+        </article>
+      </main>
+
+      <footer class="bottombar">
+        <div class="group">
+          <button id="btn-folder">Kuyruk klasörü</button>
+          <button id="btn-add">＋ İş oluştur</button>
+          <button id="btn-files" title="Hazır .md, .txt, .docx ya da .pdf dosyalarını seç; her dosya ayrı bir iş olur. Dosyaları pencereye sürükleyebilirsin de.">＋ İş ekle</button>
+          <button id="btn-remove">－ İş çıkar</button>
+        </div>
+        <div class="group">
+          <button id="btn-stop-after" class="warn">Bitince durdur</button>
+          <button id="btn-stop-now" class="bad">Hemen durdur</button>
+          <span class="divider"></span>
+          <button id="btn-codex" class="agent codex" title="Yalnız Codex işlerini başlat"><i class="dot codex"></i><span class="lbl">Codex</span></button>
+          <button id="btn-claude" class="agent claude" title="Yalnız Claude işlerini başlat"><i class="dot claude"></i><span class="lbl">Claude</span></button>
+          <button id="btn-parallel">Paralel başlat</button>
+          <button id="btn-start" class="primary"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 1.5v7l6-3.5z" /></svg>Başlat</button>
+        </div>
+      </footer>
+    </div>
+
+    <div id="drop" class="drop" hidden><div class="drop-box">Dosyaları bırak — sıraya iş olarak eklensin<small>Bir işin satırına bırakırsan o işin eki olur</small></div></div>
+    <div id="scrim" class="scrim" hidden></div>
+    <aside id="drawer" class="drawer" hidden></aside>
+    <div id="dialog" class="dialog" hidden></div>
+    <div id="toast" class="toast" hidden></div>
+
+    <script type="module" src="/ui/main.ts"></script>
+  </body>
+</html>

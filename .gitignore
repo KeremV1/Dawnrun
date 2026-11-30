@@ -1,0 +1,27 @@
+# Local-only working folders
+.worktrees/
+.internal/
+/CLAUDE.md
+/.claude/
+
+# Runtime data
+.veri/
+.dawnrun/
+*.tmp
+*.log
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+node_modules/
+
+# Rust / Tauri / Vite
+target/
+dist/
+dist-ssr
+*.local
+src-tauri/gen/schemas/
+src-tauri/gen/
+shots/

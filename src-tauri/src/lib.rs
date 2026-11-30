@@ -1,0 +1,987 @@
+//! Dawnrun desktop app (Tauri 2). The window talks to the queue through these commands;
+//! all queue logic lives in `dawnrun-core`.
+
+use std::path::{Path, PathBuf};
+
+use dawnrun_core::{manifest, paths::QueuePaths};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+mod demo;
+mod models;
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaWindow {
+    /// Percent left (0–100).
+    pub left: Option<f64>,
+    /// Reset time: unix seconds (number) or local "yyyy-MM-dd HH:mm:ss" (string).
+    pub resets: Option<Value>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuota {
+    pub five_hour: QuotaWindow,
+    pub weekly: QuotaWindow,
+    /// When the numbers were read (file time, unix seconds).
+    pub read_at: Option<u64>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Quota {
+    pub codex: Option<AgentQuota>,
+    pub claude: Option<AgentQuota>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EventView {
+    /// "HH:mm"
+    pub time: String,
+    pub text: String,
+    /// "codex" | "claude" | null (queue-level event)
+    pub agent: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    #[serde(flatten)]
+    pub item: manifest::Item,
+    /// Agent the job runs on ("codex" when the job does not say).
+    pub agent_effective: String,
+    /// Live activity of a running job (from canli/<id>.json).
+    pub activity: Option<String>,
+    /// Team jobs: tasks handed to teammates in the current run and how many ended.
+    pub tasks: Option<dawnrun_core::team::TaskCounts>,
+    pub work_dir: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub dir: String,
+    pub demo: bool,
+    pub running: bool,
+    pub note: Option<String>,
+    pub items: Vec<ItemView>,
+    pub quota: Quota,
+    pub events: Vec<EventView>,
+}
+
+fn queue(dir: &str) -> Result<QueuePaths, String> {
+    let qp = QueuePaths::new(PathBuf::from(dir));
+    qp.init().map_err(|e| e.to_string())?;
+    Ok(qp)
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
+fn file_time(path: &Path) -> Option<u64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn num(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64)
+}
+
+/// Codex limits file (`.veri/kota-codex.json`), written by the window and by running Codex jobs.
+fn codex_limits_file(qp: &QueuePaths) -> PathBuf {
+    qp.data.join("kota-codex.json")
+}
+
+/// Limits file (agents::Limits shape: % used, unix reset times) → what the quota card shows (% left).
+fn quota_from(path: &Path) -> Option<AgentQuota> {
+    let v = read_json(path)?;
+    let used5 = num(&v, "primaryUsed")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as f64).unwrap_or(0.0);
+    // A window whose reset time has passed is full again, even if the reading is older.
+    let left = |used: f64, resets: Option<f64>| if resets.is_some_and(|r| r > 0.0 && r <= now) { 100.0 } else { 100.0 - used };
+    let r5 = num(&v, "primaryResetsAt");
+    let rw = num(&v, "weeklyResetsAt");
+    Some(AgentQuota {
+        five_hour: QuotaWindow { left: Some(left(used5, r5)), resets: v.get("primaryResetsAt").cloned() },
+        weekly: QuotaWindow { left: num(&v, "weeklyUsed").map(|u| left(u, rw)), resets: v.get("weeklyResetsAt").cloned() },
+        read_at: file_time(path),
+    })
+}
+
+fn codex_quota(qp: &QueuePaths) -> Option<AgentQuota> {
+    quota_from(&codex_limits_file(qp))
+}
+
+fn claude_quota(qp: &QueuePaths) -> Option<AgentQuota> {
+    quota_from(&qp.claude_limits)
+}
+
+/// Read the quotas live and store them. Both are free: Codex `account/rateLimits/read`, Claude its `/usage`
+/// command. Fallbacks when those fail: a tiny Codex small-model turn (at most every 10 min) and a haiku probe.
+#[tauri::command]
+async fn refresh_quota(dir: String, claude: bool) -> Result<Quota, String> {
+    use dawnrun_core::agents::{self, Launcher};
+    let qp = queue(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(l) = agents::find_codex().and_then(|exe| dawnrun_core::queue::read_codex_limits(&qp, &Launcher::exe(exe))) {
+            let _ = agents::write_json_atomic(&codex_limits_file(&qp), &l);
+        }
+        if claude {
+            if let Some(l) = agents::find_claude().and_then(|exe| agents::claude::read_limits(&Launcher::exe(exe))) {
+                let _ = agents::write_json_atomic(&qp.claude_limits, &l);
+            }
+        }
+        Quota { codex: codex_quota(&qp), claude: claude_quota(&qp) }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn events(board: &Option<Value>, items: &[ItemView]) -> Vec<EventView> {
+    let Some(list) = board.as_ref().and_then(|b| b.get("events")).and_then(Value::as_array) else { return vec![] };
+    list.iter()
+        .map(|e| {
+            if let Some(s) = e.as_str() {
+                // Legacy line: "2026-11-28 15:06 · text" — the agent is guessed from the job title in the text.
+                let (stamp, text) = s.split_once(" · ").unwrap_or(("", s));
+                let time = stamp.get(11..16).unwrap_or("").to_string();
+                let agent = items
+                    .iter()
+                    .find(|i| !i.item.title.is_empty() && text.contains(&format!("\"{}\"", i.item.title)))
+                    .map(|i| i.agent_effective.clone());
+                EventView { time, text: text.to_string(), agent }
+            } else {
+                EventView {
+                    time: e.get("time").and_then(Value::as_str).unwrap_or("").to_string(),
+                    text: e.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                    agent: e.get("agent").and_then(Value::as_str).map(str::to_string),
+                }
+            }
+        })
+        .collect()
+}
+
+/// Theme forced from the environment (`DAWNRUN_THEME=light|dark|system`), for screenshots.
+#[tauri::command]
+fn forced_theme() -> Option<String> {
+    std::env::var("DAWNRUN_THEME").ok().filter(|t| matches!(t.as_str(), "light" | "dark" | "system"))
+}
+
+/// Demo only, for screenshots: `DAWNRUN_DEMO_OPEN=<row>` opens a job panel (1-based row),
+/// `DAWNRUN_DEMO_DIALOG=start|parallel|stop` opens a dialog.
+#[derive(Serialize)]
+struct DemoOpen {
+    row: Option<usize>,
+    dialog: Option<String>,
+}
+
+#[tauri::command]
+fn demo_open() -> Option<DemoOpen> {
+    if !demo::enabled() {
+        return None;
+    }
+    Some(DemoOpen {
+        row: std::env::var("DAWNRUN_DEMO_OPEN").ok().and_then(|v| v.parse().ok()),
+        dialog: std::env::var("DAWNRUN_DEMO_DIALOG").ok(),
+    })
+}
+
+#[tauri::command]
+fn default_dir() -> String {
+    dawnrun_core::paths::default_queue_dir().to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+fn snapshot(dir: String) -> Result<Snapshot, String> {
+    if demo::enabled() {
+        return Ok(demo::snapshot(&dir));
+    }
+    let qp = queue(&dir)?;
+    manifest::sync(&qp).map_err(|e| e.to_string())?;
+    let m = manifest::read(&qp);
+    let items: Vec<ItemView> = m
+        .items
+        .into_iter()
+        .map(|item| {
+            let live = read_json(&qp.live.join(format!("{}.json", item.id)));
+            let activity = if item.state == manifest::State::Running {
+                live.as_ref().and_then(|l| l.get("activity")).and_then(Value::as_str).map(str::to_string)
+            } else {
+                None
+            };
+            let tasks = item.team.as_ref().map(|_| dawnrun_core::team::task_counts(&qp, &item.id)).filter(|c| c.started > 0);
+            ItemView {
+                agent_effective: item.agent.clone().unwrap_or_else(|| "codex".into()),
+                work_dir: manifest::work_dir(&qp, &item).to_string_lossy().into_owned(),
+                activity,
+                tasks,
+                item,
+            }
+        })
+        .collect();
+    let board = read_json(&qp.board);
+    let running = dawnrun_core::queue::engine_running(&qp);
+    let note = board.as_ref().and_then(|b| b.get("note")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    Ok(Snapshot {
+        dir,
+        demo: false,
+        running,
+        note,
+        events: events(&board, &items),
+        quota: Quota { codex: codex_quota(&qp), claude: claude_quota(&qp) },
+        items,
+    })
+}
+
+#[tauri::command]
+fn add_files(dir: String, paths: Vec<String>) -> Result<manifest::AddResult, String> {
+    let qp = queue(&dir)?;
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    manifest::add_files(&qp, &paths).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reorder(dir: String, id: String, index: usize) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    manifest::reorder(&queue(&dir)?, &id, index).map_err(|e| e.to_string())
+}
+
+/// "Yeniden dene" on a failed job (`fresh`: start over in a new conversation).
+#[tauri::command]
+fn retry_item(dir: String, id: String, fresh: bool) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde iş yeniden denenmez.".into());
+    }
+    manifest::retry(&queue(&dir)?, &id, fresh).map_err(|e| e.to_string())
+}
+
+/// Run summary of a finished job (time, tokens, cost, quota), read from its logs.
+#[tauri::command]
+async fn job_report(dir: String, id: String) -> Result<dawnrun_core::report::JobReport, String> {
+    if demo::enabled() {
+        return Ok(demo::report(&id));
+    }
+    let qp = queue(&dir)?;
+    let m = manifest::read(&qp);
+    let it = m.items.into_iter().find(|i| i.id == id).ok_or("İş sırada yok.")?;
+    tauri::async_runtime::spawn_blocking(move || dawnrun_core::report::job_report(&qp, &it))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Working folder of a job, from the manifest.
+fn job_folder(qp: &QueuePaths, id: &str) -> Result<(manifest::Item, PathBuf), String> {
+    let it = manifest::read(qp).items.into_iter().find(|i| i.id == id).ok_or("İş sırada yok.")?;
+    let folder = manifest::work_dir(qp, &it);
+    Ok((it, folder))
+}
+
+/// Version snapshots of the job's working folder, newest first.
+#[tauri::command]
+async fn job_snapshots(dir: String, id: String) -> Result<Vec<dawnrun_core::snapshot::Snap>, String> {
+    if demo::enabled() {
+        return Ok(demo::snapshots());
+    }
+    let qp = queue(&dir)?;
+    let (_, folder) = job_folder(&qp, &id)?;
+    tauri::async_runtime::spawn_blocking(move || dawnrun_core::snapshot::list(&folder, Some(&id))).await.map_err(|e| e.to_string())
+}
+
+/// Files that differ between two snapshots (`to` may be "work" for the folder as it is now).
+#[tauri::command]
+async fn snapshot_changes(dir: String, id: String, from: String, to: String) -> Result<Vec<dawnrun_core::snapshot::Change>, String> {
+    if demo::enabled() {
+        return Ok(demo::snapshot_changes());
+    }
+    let qp = queue(&dir)?;
+    let (_, folder) = job_folder(&qp, &id)?;
+    tauri::async_runtime::spawn_blocking(move || dawnrun_core::snapshot::changes(&folder, &from, &to)).await.map_err(|e| e.to_string())
+}
+
+/// Copies a snapshot into a new sibling folder and opens it in the file manager. Returns its path.
+#[tauri::command]
+async fn export_snapshot(dir: String, id: String, commit: String) -> Result<String, String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde çıkarılmaz.".into());
+    }
+    let qp = queue(&dir)?;
+    let (_, folder) = job_folder(&qp, &id)?;
+    let out = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "klasör".into());
+        let parent = folder.parent().ok_or("Klasörün üst klasörü yok.")?;
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H%M");
+        let mut dest = parent.join(format!("{name} · sürüm {stamp}"));
+        let mut n = 2;
+        while dest.exists() {
+            dest = parent.join(format!("{name} · sürüm {stamp} ({n})"));
+            n += 1;
+        }
+        dawnrun_core::snapshot::export(&folder, &commit, &dest)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let path = out.to_string_lossy().into_owned();
+    open_folder(path.clone())?;
+    Ok(path)
+}
+
+/// Rolls the working folder back to a snapshot (the current state is saved first). Refused while the job runs.
+#[tauri::command]
+async fn restore_snapshot(dir: String, id: String, commit: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde geri dönülmez.".into());
+    }
+    let qp = queue(&dir)?;
+    let (it, folder) = job_folder(&qp, &id)?;
+    if it.state == manifest::State::Running {
+        return Err("İş çalışırken sürüme dönülmez.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || dawnrun_core::snapshot::restore(&folder, &id, &commit)).await.map_err(|e| e.to_string())?
+}
+
+/// "＋ İş oluştur": writes the prompt as a Markdown job, queues it and attaches the given files.
+#[tauri::command]
+fn create_job(dir: String, job: manifest::NewJob, attachments: Vec<String>) -> Result<String, String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde iş oluşturulmaz.".into());
+    }
+    let qp = queue(&dir)?;
+    let id = manifest::create(&qp, &job).map_err(|e| e.to_string())?;
+    if !attachments.is_empty() {
+        let paths: Vec<PathBuf> = attachments.into_iter().map(PathBuf::from).collect();
+        dawnrun_core::attachments::add(&qp, &id, &paths).map_err(|e| e.to_string())?;
+    }
+    Ok(id)
+}
+
+/// Text of a dropped prompt file (.md / .txt / .docx) for the new-job panel: (title, prompt).
+#[tauri::command]
+fn read_prompt_file(path: String) -> Result<(String, String), String> {
+    let p = PathBuf::from(&path);
+    if !dawnrun_core::prompt_meta::is_prompt_file(&p) || dawnrun_core::prompt_meta::is_pdf(&p) {
+        return Err("not a text prompt".into());
+    }
+    let m = dawnrun_core::prompt_meta::read(&p).map_err(|e| e.to_string())?;
+    Ok((m.title, m.prompt.trim().to_string()))
+}
+
+/// Saves a job's prompt edited in the panel (front matter kept).
+#[tauri::command]
+fn save_prompt(dir: String, id: String, text: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde prompt kaydedilmez.".into());
+    }
+    manifest::save_prompt(&queue(&dir)?, &id, &text).map_err(|e| e.to_string())
+}
+
+/// Appends the user's extra instructions below a job's prompt as a dated block.
+#[tauri::command]
+fn append_prompt(dir: String, id: String, text: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde prompt kaydedilmez.".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Eklenecek metin boş.".into());
+    }
+    let stamp = chrono::Local::now().format("%d.%m.%Y %H:%M").to_string();
+    let block = dawnrun_core::translate::addition_block(&text, &stamp);
+    manifest::append_prompt(&queue(&dir)?, &id, &block).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Translation {
+    text: String,
+    /// "Codex GPT-6-Luna" / "Claude Haiku"
+    by: String,
+}
+
+/// Translates prompt text into English with a small model: Codex Luna or Claude Haiku, whichever has
+/// more of its 5-hour window left; the other one is tried when the first fails.
+/// `mode`: "whole" (the prompt itself) or "addition" (notes to append; the job's prompt is the context).
+#[tauri::command]
+async fn translate_text(dir: String, id: Option<String>, text: String, mode: String) -> Result<Translation, String> {
+    use dawnrun_core::agents::{self, Launcher};
+    use dawnrun_core::translate;
+    let mode = translate::Mode::parse(&mode).ok_or("bilinmeyen çeviri türü")?;
+    if text.trim().is_empty() {
+        return Err("Çevrilecek metin boş.".into());
+    }
+    let qp = queue(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = match (&mode, &id) {
+            (translate::Mode::Addition, Some(id)) => manifest::read(&qp)
+                .items
+                .iter()
+                .find(|i| &i.id == id)
+                .and_then(|it| manifest::item_path(&qp, it))
+                .and_then(|p| dawnrun_core::prompt_meta::read(&p).ok())
+                .map(|m| m.prompt)
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let request = translate::request(mode, &text, &context);
+        let codex = agents::find_codex();
+        let claude = agents::find_claude();
+        let left = |q: Option<AgentQuota>| q.and_then(|q| q.five_hour.left);
+        let order = translate::pick(codex.as_ref().map(|_| left(codex_quota(&qp))), claude.as_ref().map(|_| left(claude_quota(&qp))));
+        if order.is_empty() {
+            return Err("Çeviri için kullanılabilir ajan yok (Codex ve Claude bulunamadı ya da kotaları dolu).".to_string());
+        }
+        let timeout = std::time::Duration::from_secs(180);
+        let mut errors = Vec::new();
+        for agent in order {
+            let got = if agent == "codex" {
+                let ids: Vec<String> = models::codex_models(&qp.models, false).0.into_iter().map(|m| m.id).collect();
+                let Some(model) = translate::codex_small_model(ids.iter().map(String::as_str)) else {
+                    errors.push("Codex: Luna modeli listede yok".to_string());
+                    continue;
+                };
+                let name = format!("Codex {}", model.split('-').map(|p| { let mut c = p.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default() }).collect::<Vec<_>>().join("-").replacen("Gpt", "GPT", 1));
+                agents::codex::ask(&Launcher::exe(codex.clone().expect("found")), &model, Some("low"), &qp.data, &request, timeout).map(|t| (t, name))
+            } else {
+                let system = "You are a precise translator for prompts given to AI coding agents. Reply with the translation only.";
+                agents::claude::ask(&Launcher::exe(claude.clone().expect("found")), "haiku", None, system, &request, timeout).map(|t| (t, "Claude Haiku".to_string()))
+            };
+            match got {
+                Ok((t, by)) => {
+                    let t = translate::clean(&t);
+                    if !t.is_empty() {
+                        return Ok(Translation { text: t, by });
+                    }
+                    errors.push(format!("{agent}: boş yanıt"));
+                }
+                Err(e) => errors.push(format!("{agent}: {e}")),
+            }
+        }
+        Err(format!("Çeviri yapılamadı. {}", errors.join(" · ")))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamPick {
+    suggestion: dawnrun_core::team_suggest::Suggestion,
+    /// The model that made the suggestion.
+    by: dawnrun_core::team_suggest::Lead,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamAdvice {
+    primary: Option<TeamPick>,
+    /// The second opinion, when asked for and it worked.
+    alternative: Option<TeamPick>,
+    /// Both answers propose the same lead and teammates.
+    same: bool,
+    errors: Vec<String>,
+}
+
+/// The model the window picked to make suggestions (settings under ⚙). Missing = Claude's newest Sonnet.
+#[derive(Deserialize, Clone, Debug)]
+struct Planner {
+    agent: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// "Prompttan ekip öner": the chosen planner (default Claude's newest Sonnet, medium) reads the prompt and
+/// proposes the lead and teammates. The second opinion is always the other agent's default planner (Codex's
+/// newest Sol or Claude's newest Sonnet, medium); with `second` it is asked at the same time, otherwise it
+/// stands in when the planner is missing, has less than 25 % of its 5-hour window left, or fails.
+/// `id` = a queued job (its prompt and attachments are read); otherwise `prompt` and `attachments` come
+/// from the new-job panel.
+#[tauri::command]
+async fn suggest_team(dir: String, id: Option<String>, prompt: Option<String>, attachments: Vec<String>, second: bool, planner: Option<Planner>) -> Result<TeamAdvice, String> {
+    use dawnrun_core::agents::{self, Launcher};
+    use dawnrun_core::team_suggest::{self as ts, Lead, ModelBrief};
+    let qp = queue(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (prompt, attachments) = match &id {
+            Some(id) => {
+                let m = manifest::read(&qp);
+                let it = m.items.iter().find(|i| &i.id == id).ok_or("iş bulunamadı")?;
+                let p = manifest::item_path(&qp, it).and_then(|p| dawnrun_core::prompt_meta::read(&p).ok()).map(|m| m.prompt).unwrap_or_default();
+                let names = it.attachments.iter().map(|a| a.rsplit(['\\', '/']).next().unwrap_or(a).to_string()).collect::<Vec<_>>();
+                (p, names)
+            }
+            None => (prompt.unwrap_or_default(), attachments),
+        };
+        if prompt.trim().is_empty() {
+            return Err("Önce promptu yaz.".to_string());
+        }
+        let brief = |l: Vec<models::ModelInfo>| -> Vec<ModelBrief> {
+            l.into_iter().map(|m| ModelBrief { id: m.id, name: m.name, description: m.description, efforts: m.efforts, default_effort: m.default_effort }).collect()
+        };
+        let codex_exe = agents::find_codex();
+        let claude_exe = agents::find_claude();
+        let codex = if codex_exe.is_some() { brief(models::codex_models(&qp.models, false).0) } else { vec![] };
+        let claude = if claude_exe.is_some() { brief(models::claude_models(&qp.data.join("modeller-claude.json"), false).0) } else { vec![] };
+        let list_of = |agent: &str| if agent == "codex" { &codex } else { &claude };
+        let request = ts::request(&prompt, &attachments, &codex, &claude);
+
+        // The planner, and the other agent's default planner (second opinion / stand-in).
+        let make = |agent: &str, model: Option<String>, effort: Option<&str>| -> Option<Lead> {
+            let list = list_of(agent);
+            let model = model
+                .filter(|m| list.iter().any(|x| &x.id == m))
+                .or_else(|| ts::default_planner(agent, list.iter().map(|m| m.id.as_str())))?;
+            Some(Lead { agent: agent.to_string(), effort: ts::planner_effort(&model, effort, list), model: Some(model) })
+        };
+        let exe_of = |agent: &str| if agent == "codex" { codex_exe.clone() } else { claude_exe.clone() };
+        let left_over = |agent: &str, min: f64| {
+            let q = if agent == "codex" { codex_quota(&qp) } else { claude_quota(&qp) };
+            q.and_then(|q| q.five_hour.left).is_none_or(|l| l > min)
+        };
+        // Ayarlar: planner.switchBelowLeft (default 25).
+        let switch_below = dawnrun_core::defaults::Settings::load(&qp).planner.switch_below_left;
+        let p = planner.unwrap_or(Planner { agent: "claude".into(), model: None, effort: None });
+        let main_agent = if p.agent == "codex" { "codex" } else { "claude" };
+        let other_agent = if main_agent == "codex" { "claude" } else { "codex" };
+        let main = make(main_agent, p.model.clone(), p.effort.as_deref()).filter(|_| exe_of(main_agent).is_some());
+        let other = make(other_agent, None, Some("medium")).filter(|_| exe_of(other_agent).is_some());
+        let main_ok = main.is_some() && left_over(main_agent, switch_below);
+        let main_last = main.is_some() && left_over(main_agent, 1.0);
+        let other_ok = other.is_some() && left_over(other_agent, 1.0);
+        // first round (asked at the same time), then what to try if every answer of it failed
+        let (order, fallback): (Vec<Lead>, Option<Lead>) = match (main_ok, other_ok) {
+            (true, true) if second => (vec![main.clone().expect("ok"), other.clone().expect("ok")], None),
+            (true, true) => (vec![main.clone().expect("ok")], other.clone()),
+            (true, false) => (vec![main.clone().expect("ok")], None),
+            (false, true) => (vec![other.clone().expect("ok")], main.clone().filter(|_| main_last)),
+            (false, false) if main_last => (vec![main.clone().expect("some")], None),
+            (false, false) => return Err("Öneri için kullanılabilir ajan yok (Codex ve Claude bulunamadı ya da kotaları dolu).".to_string()),
+        };
+        let timeout = std::time::Duration::from_secs(300);
+        let ask = |by: &Lead| -> Result<TeamPick, String> {
+            let model = by.model.clone().unwrap_or_default();
+            let exe = exe_of(&by.agent).ok_or("ajan bulunamadı")?;
+            let reply = if by.agent == "claude" {
+                let system = "You plan teams of AI coding agents. You know the listed models only from the given list. Reply with one JSON object only.";
+                agents::claude::ask(&Launcher::exe(exe), &model, by.effort.as_deref(), system, &request, timeout)
+            } else {
+                agents::codex::ask(&Launcher::exe(exe), &model, by.effort.as_deref(), &qp.data, &request, timeout)
+            };
+            let text = reply.map_err(|e| format!("{}: {e}", by.agent))?;
+            ts::parse(&text, &codex, &claude)
+                .map(|suggestion| TeamPick { suggestion, by: by.clone() })
+                .map_err(|e| format!("{}: {e}", by.agent))
+        };
+        let results: Vec<Result<TeamPick, String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = order.iter().map(|b| s.spawn(|| ask(b))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("çöktü".into()))).collect()
+        });
+        let mut errors = Vec::new();
+        let mut picks: Vec<TeamPick> = Vec::new();
+        for r in results {
+            match r {
+                Ok(p) => picks.push(p),
+                Err(e) => errors.push(e),
+            }
+        }
+        if picks.is_empty() {
+            if let Some(f) = &fallback {
+                match ask(f) {
+                    Ok(p) => picks.push(p),
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+        if picks.is_empty() {
+            return Err(format!("Öneri alınamadı. {}", errors.join(" · ")));
+        }
+        let primary = picks.remove(0);
+        let alternative = picks.pop();
+        let same = alternative.as_ref().is_some_and(|a| ts::same(&primary.suggestion, &a.suggestion));
+        Ok(TeamAdvice { primary: Some(primary), alternative, same, errors })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The effort jobs and teammates run with when they do not name one (Ayarlar).
+#[tauri::command]
+fn default_effort(dir: String) -> Result<String, String> {
+    Ok(dawnrun_core::defaults::default_effort(&queue(&dir)?))
+}
+
+#[tauri::command]
+fn set_default_effort(dir: String, effort: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    dawnrun_core::defaults::set_default_effort(&queue(&dir)?, &effort).map_err(|e| e.to_string())
+}
+
+/// All settings (Ayarlar), clamped; defaults for whatever the file does not say.
+#[tauri::command]
+fn settings(dir: String) -> Result<dawnrun_core::defaults::Settings, String> {
+    use dawnrun_core::defaults::Settings;
+    if demo::enabled() {
+        return Ok(Settings::default());
+    }
+    Ok(Settings::load(&queue(&dir)?))
+}
+
+/// Saves the settings (merged into the file) and returns them clamped, as read back.
+#[tauri::command]
+fn save_settings(dir: String, settings: dawnrun_core::defaults::Settings) -> Result<dawnrun_core::defaults::Settings, String> {
+    use dawnrun_core::defaults::Settings;
+    if demo::enabled() {
+        let mut s = settings;
+        s.clamp();
+        return Ok(s);
+    }
+    let qp = queue(&dir)?;
+    Settings::save(&qp, &settings).map_err(|e| e.to_string())?;
+    Ok(Settings::load(&qp))
+}
+
+/// An image pasted from the clipboard, saved as a file so it can become an attachment.
+#[tauri::command]
+fn save_pasted(dir: String, name: String, data: Vec<u8>) -> Result<String, String> {
+    let qp = queue(&dir)?;
+    let folder = qp.data.join("yapistirilan");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let safe: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+    let path = folder.join(format!("{stamp}-{}", if safe.is_empty() { "gorsel.png".into() } else { safe }));
+    std::fs::write(&path, data).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Opens Windows voice typing (Win+H) for the focused text box.
+#[tauri::command]
+fn dictate() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+        }
+        const VK_LWIN: u8 = 0x5B;
+        const VK_H: u8 = 0x48;
+        const KEYUP: u32 = 0x2;
+        // SAFETY: plain synthetic key presses; no pointers are passed.
+        unsafe {
+            keybd_event(VK_LWIN, 0, 0, 0);
+            keybd_event(VK_H, 0, 0, 0);
+            keybd_event(VK_H, 0, KEYUP, 0);
+            keybd_event(VK_LWIN, 0, KEYUP, 0);
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Dikte yalnız Windows'ta bu düğmeyle açılır; sisteminizin dikte kısayolunu kullanın.".into())
+}
+
+/// `dawnrun-app --report <id> [--dir <queue>]`: prints a job's run summary as JSON.
+pub fn report_cli(args: &[String]) -> i32 {
+    let mut dir = dawnrun_core::paths::default_queue_dir();
+    let mut id = String::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => if let Some(v) = it.next() { dir = PathBuf::from(v) },
+            v => id = v.to_string(),
+        }
+    }
+    let qp = QueuePaths::new(dir);
+    let Some(item) = manifest::read(&qp).items.into_iter().find(|i| i.id == id) else {
+        eprintln!("no such job: {id}");
+        return 2;
+    };
+    let r = dawnrun_core::report::job_report(&qp, &item);
+    println!("{}", dawnrun_core::report::one_line(&r));
+    println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+    0
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptPreview {
+    /// The prompt as the agent gets it (front matter removed), cut at [`PREVIEW_MAX`] characters.
+    text: String,
+    path: String,
+    chars: usize,
+    truncated: bool,
+}
+
+const PREVIEW_MAX: usize = 60_000;
+
+/// The job's prompt for the panel's preview.
+#[tauri::command]
+fn prompt_preview(dir: String, id: String) -> Result<PromptPreview, String> {
+    if demo::enabled() {
+        let text = demo::prompt(&id);
+        return Ok(PromptPreview { chars: text.chars().count(), text, path: String::new(), truncated: false });
+    }
+    let qp = queue(&dir)?;
+    let m = manifest::read(&qp);
+    let it = m.items.iter().find(|i| i.id == id).ok_or("İş sırada yok.")?;
+    let path = manifest::item_path(&qp, it).ok_or("Prompt dosyası bulunamadı.")?;
+    let meta = dawnrun_core::prompt_meta::read(&path).map_err(|e| e.to_string())?;
+    let body = meta.prompt.trim();
+    let chars = body.chars().count();
+    Ok(PromptPreview {
+        text: body.chars().take(PREVIEW_MAX).collect(),
+        path: path.to_string_lossy().into_owned(),
+        chars,
+        truncated: chars > PREVIEW_MAX,
+    })
+}
+
+/// Open the job's prompt file in the system's default app for its type (to edit it).
+#[tauri::command]
+fn open_prompt(dir: String, id: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde dosya açılmaz.".into());
+    }
+    let qp = queue(&dir)?;
+    let m = manifest::read(&qp);
+    let it = m.items.iter().find(|i| i.id == id).ok_or("İş sırada yok.")?;
+    let path = manifest::item_path(&qp, it).ok_or("Prompt dosyası bulunamadı.")?;
+    #[cfg(target_os = "windows")]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Files dropped on a job (or picked in its panel) become its attachments.
+#[tauri::command]
+fn add_attachments(dir: String, id: String, paths: Vec<String>) -> Result<dawnrun_core::attachments::AddResult, String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde ek eklenmez.".into());
+    }
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    dawnrun_core::attachments::add(&queue(&dir)?, &id, &paths).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_attachment(dir: String, id: String, name: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde ek çıkarılmaz.".into());
+    }
+    dawnrun_core::attachments::remove(&queue(&dir)?, &id, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_item(dir: String, id: String) -> Result<bool, String> {
+    manifest::remove(&queue(&dir)?, &id).map_err(|e| e.to_string())
+}
+
+/// Model lists for the job panel (Codex live, Claude aliases). Runs off the UI thread.
+#[tauri::command]
+async fn models(dir: String, force: bool) -> Result<models::ModelLists, String> {
+    let qp = queue(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let claude_cache = qp.data.join("modeller-claude.json");
+        let (claude, claude_source) = models::claude_models(&claude_cache, force);
+        let (codex, codex_source) = models::codex_models(&qp.models, force);
+        models::ModelLists { codex, claude, codex_source, claude_source }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Change a job's agent / model / effort / cwd. A missing field is left alone, null clears it.
+#[tauri::command]
+fn set_fields(dir: String, id: String, patch: manifest::ItemPatch) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    manifest::set_fields(&queue(&dir)?, &id, patch).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    std::process::Command::new(program).arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Start the queue engine as a separate, windowless process (this same program with `--run-queue`),
+/// so closing the window does not stop the queue.
+#[tauri::command]
+fn start_queue(dir: String, parallel: usize, agent: Option<String>, ids: Vec<String>) -> Result<(), String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde sıra başlatılmaz.".into());
+    }
+    let qp = queue(&dir)?;
+    if dawnrun_core::queue::engine_running(&qp) {
+        return Err("Sıra zaten çalışıyor.".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--run-queue", "--dir", &dir, "--parallel", &parallel.clamp(1, 5).to_string()]);
+    if let Some(a) = agent.filter(|a| a == "codex" || a == "claude") {
+        cmd.args(["--agent", &a]);
+    }
+    if !ids.is_empty() {
+        cmd.args(["--ids", &ids.join(",")]);
+    }
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: survives the window, no console.
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// "Bitince durdur" (now = false) or "Hemen durdur" (now = true).
+#[tauri::command]
+fn stop_queue(dir: String, now: bool) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    dawnrun_core::queue::request_stop(&queue(&dir)?, now).map_err(|e| e.to_string())
+}
+
+/// Windowless engine entry (see main.rs). Returns the process exit code.
+pub fn run_queue_cli(args: &[String]) -> i32 {
+    use dawnrun_core::queue::{run_engine, AgentFilter, EngineOptions};
+    let mut dir = dawnrun_core::paths::default_queue_dir();
+    let mut opts = EngineOptions::default();
+    let mut parallel_flag = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => if let Some(v) = it.next() { dir = PathBuf::from(v) },
+            "--parallel" => if let Some(v) = it.next() { opts.parallel = v.parse().unwrap_or(1).clamp(1, 5); parallel_flag = true },
+            "--agent" => {
+                opts.agent = match it.next().map(String::as_str) {
+                    Some("codex") => AgentFilter::Codex,
+                    Some("claude") => AgentFilter::Claude,
+                    _ => AgentFilter::All,
+                }
+            }
+            "--ids" => if let Some(v) = it.next() { opts.ids = v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect() },
+            _ => {}
+        }
+    }
+    let qp = QueuePaths::new(dir);
+    if qp.init().is_err() {
+        return 2;
+    }
+    // Ayarlar: general.keepAwake and (unless --parallel is given) general.parallel.
+    let general = dawnrun_core::defaults::Settings::load(&qp).general;
+    opts.keep_awake = general.keep_awake;
+    if !parallel_flag {
+        opts.parallel = general.parallel;
+    }
+    opts.quota = Box::new(dawnrun_core::queue::LiveQuota::new(qp.clone()));
+    // Team jobs get this same program as their MCP server.
+    opts.mcp = std::env::current_exe().ok().map(|exe| dawnrun_core::agents::Launcher { program: exe, pre_args: vec!["--mcp".into()], env: vec![] });
+    match run_engine(&qp, opts) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
+
+/// Team MCP server entry (see main.rs): serves stdio until the agent closes it.
+pub fn mcp_cli(args: &[String]) -> i32 {
+    let (mut dir, mut job) = (dawnrun_core::paths::default_queue_dir(), String::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => if let Some(v) = it.next() { dir = PathBuf::from(v) },
+            "--job" => if let Some(v) = it.next() { job = v.clone() },
+            _ => {}
+        }
+    }
+    let ctx = match dawnrun_core::team::Context::from_queue(QueuePaths::new(dir), &job) {
+        Ok(c) => std::sync::Arc::new(c),
+        Err(e) => {
+            eprintln!("dawnrun --mcp: {e}");
+            return 2;
+        }
+    };
+    let out: std::sync::Arc<std::sync::Mutex<dyn std::io::Write + Send>> = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    dawnrun_core::team::serve(ctx, std::io::stdin().lock(), out);
+    0
+}
+
+/// Team templates (saved teams that can be put on any job).
+#[tauri::command]
+fn team_templates(dir: String) -> Result<Vec<dawnrun_core::team::Template>, String> {
+    if demo::enabled() {
+        return Ok(demo::templates());
+    }
+    Ok(dawnrun_core::team::templates(&queue(&dir)?))
+}
+
+#[tauri::command]
+fn save_team_template(dir: String, name: String, roles: Vec<dawnrun_core::team::Role>) -> Result<Vec<dawnrun_core::team::Template>, String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde şablon kaydedilmez.".into());
+    }
+    dawnrun_core::team::save_template(&queue(&dir)?, &name, roles).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_team_template(dir: String, name: String) -> Result<Vec<dawnrun_core::team::Template>, String> {
+    if demo::enabled() {
+        return Err("Örnek veri kipinde şablon silinmez.".into());
+    }
+    dawnrun_core::team::delete_template(&queue(&dir)?, &name).map_err(|e| e.to_string())
+}
+
+/// Claude Code statusLine entry (see main.rs). Always exits 0: a failing command blanks the status line.
+pub fn statusline_cli(args: &[String]) -> i32 {
+    use dawnrun_core::agents::{claude, write_json_atomic};
+    use std::io::{Read, Write};
+    let mut dir = dawnrun_core::paths::default_queue_dir();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--dir" {
+            if let Some(v) = it.next() {
+                dir = PathBuf::from(v);
+            }
+        }
+    }
+    let mut raw = String::new();
+    let _ = std::io::stdin().read_to_string(&mut raw);
+    let input: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or(Value::Null);
+    let limits = claude::limits_from_statusline(&input);
+    if let Some(l) = &limits {
+        let qp = QueuePaths::new(dir);
+        // Only into an existing queue: the status line runs in every Claude session, Dawnrun or not.
+        if qp.root.is_dir() && std::fs::create_dir_all(&qp.data).is_ok() {
+            let _ = write_json_atomic(&qp.claude_limits, l);
+        }
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", claude::statusline_text(&input, limits.as_ref()));
+    0
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, set_fields, refresh_quota, start_queue, stop_queue])
+        .run(tauri::generate_context!())
+        .expect("error while running Dawnrun");
+}

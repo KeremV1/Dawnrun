@@ -1,0 +1,24 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: versions
+    attributes:
+      label: Dawnrun version, operating system, and agent (Codex / Claude Code) versions
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log excerpt (the job's log in the queue folder)
+      render: text
