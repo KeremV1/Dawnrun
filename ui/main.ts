@@ -1,5 +1,6 @@
 // Dawnrun window. Data comes from the Rust side (`snapshot`); this file only renders and forwards actions.
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -983,18 +984,95 @@ function reportSection(it: Item) {
 }
 
 // ---------------------------------------------------------------- dictation, composer
-/** 🎤 button: puts the cursor in the box and starts the system's dictation (Windows Win+H, macOS Dictation). */
+/** 🎤 button. Windows and macOS: puts the cursor in the box and starts the system's dictation (Win+H, Dictation).
+ *  Linux: records, transcribes offline with Whisper and types the text at the cursor. */
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
 const IS_MAC = /Mac OS X|Macintosh/i.test(navigator.userAgent);
+interface DictationInfo { engine: 'system' | 'whisper'; model: 'base' | 'small'; downloaded: boolean; sizeMb: number }
+let dictation: DictationInfo = { engine: 'system', model: 'base', downloaded: false, sizeMb: 0 };
+async function loadDictationInfo() {
+  try { dictation = await invoke<DictationInfo>('dictation_info', { dir }); } catch { /* keep the system dictation */ }
+}
+const DICTATION_MAX_SECONDS = 300;
+
+/** Types `text` at the cursor (a space before it when the text before is not whitespace) and tells drafts to save. */
+function insertAtCursor(target: HTMLTextAreaElement | HTMLInputElement, text: string) {
+  target.focus();
+  const start = target.selectionStart ?? target.value.length;
+  const end = target.selectionEnd ?? start;
+  const before = target.value.slice(0, start);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  target.setRangeText(lead + text, start, end, 'end');
+  target.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Themed dialog asking for the one-time Whisper model download; resolves true once the model is on disk. */
+function ensureDictationModel(): Promise<boolean> {
+  if (dictation.downloaded) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const go = el('button', 'primary', t('dictate.download'));
+    const bar = el('div', 'bar dl-bar'); const fill = el('i'); fill.style.width = '0%'; bar.append(fill); bar.hidden = true;
+    const status = el('p', 'muted small');
+    openDialog(t('dictate.dlTitle'), t('dictate.dlSub', { mb: String(dictation.sizeMb) }), [bar, status], [go]);
+    let closed = false;
+    onDialogClose = () => { closed = true; resolve(dictation.downloaded); };
+    go.onclick = async () => {
+      go.disabled = true; bar.hidden = false; status.textContent = t('dictate.downloading', { done: '0', total: String(dictation.sizeMb) });
+      const unlisten = await listen<{ done: number; total: number }>('dictation-progress', (e) => {
+        const { done, total } = e.payload;
+        const mb = (n: number) => String(Math.round(n / 1e6));
+        fill.style.width = total ? `${Math.min(100, (done / total) * 100)}%` : '0%';
+        status.textContent = t('dictate.downloading', { done: mb(done), total: total ? mb(total) : String(dictation.sizeMb) });
+      });
+      try {
+        await invoke('dictation_download', { dir });
+        dictation.downloaded = true;
+        if (!closed) closeDialog();
+      } catch (e) { go.disabled = false; bar.hidden = true; status.textContent = ''; toast(String(e)); }
+      finally { unlisten(); }
+    };
+  });
+}
+
 function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
   const b = el('button', 'mic', t('dictate.btn'));
-  b.title = IS_MAC
-    ? t('dictate.tipMac')
-    : t('dictate.tipWin');
-  b.hidden = !IS_WINDOWS && !IS_MAC;
+  const whisper = dictation.engine === 'whisper';
+  b.title = whisper ? t('dictate.tipWhisper') : IS_MAC ? t('dictate.tipMac') : t('dictate.tipWin');
+  b.hidden = !whisper && !IS_WINDOWS && !IS_MAC;
+  if (!whisper) {
+    b.onclick = async () => {
+      target.focus();
+      try { await invoke('dictate'); } catch (e) { toast(String(e)); }
+    };
+    return b;
+  }
+  let phase: 'idle' | 'recording' | 'busy' = 'idle';
+  let timer = 0;
+  const idle = () => { phase = 'idle'; window.clearInterval(timer); b.disabled = false; b.classList.remove('recording'); b.textContent = t('dictate.btn'); };
+  const stop = async () => {
+    window.clearInterval(timer);
+    phase = 'busy'; b.disabled = true; b.classList.remove('recording'); b.textContent = t('dictate.transcribing');
+    try {
+      const text = (await invoke<string>('dictation_stop', { dir })).trim();
+      if (text) insertAtCursor(target, text); else toast(t('dictate.empty'));
+    } catch (e) { toast(String(e)); }
+    idle();
+  };
   b.onclick = async () => {
-    target.focus();
-    try { await invoke('dictate'); } catch (e) { toast(String(e)); }
+    if (phase === 'busy') return;
+    if (phase === 'recording') { await stop(); return; }
+    phase = 'busy';
+    if (!(await ensureDictationModel())) { idle(); return; }
+    try { await invoke('dictation_start'); } catch (e) { toast(String(e)); idle(); return; }
+    phase = 'recording'; b.classList.add('recording');
+    const t0 = Date.now();
+    const tick = () => {
+      const sec = Math.floor((Date.now() - t0) / 1000);
+      if (!b.isConnected) { invoke('dictation_cancel').catch(() => {}); idle(); return; }
+      b.textContent = t('dictate.stop', { s: String(sec) });
+      if (sec >= DICTATION_MAX_SECONDS) void stop();
+    };
+    tick(); timer = window.setInterval(tick, 500);
   };
   return b;
 }
@@ -1392,6 +1470,7 @@ async function startQueue(parallel: number, agent: Agent | null, ids: string[]) 
 interface AgentSettings { enabled: boolean; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
 interface Settings {
   general: { parallel: number; keepAwake: boolean };
+  dictation: { model: 'base' | 'small' };
   appearance: { theme: ThemeChoice; language: 'system' | Lang };
   agents: Record<Agent, AgentSettings>;
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
@@ -1401,6 +1480,7 @@ const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, minLeft5h
 function defaultSettings(): Settings {
   return {
     general: { parallel: 1, keepAwake: true },
+    dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true) },
     team: { roleBlockUsed: 99, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
@@ -1414,7 +1494,7 @@ function mergeSettings(x: Partial<Settings> | null | undefined): Settings {
   const agents = { ...d.agents };
   for (const a of AGENTS) agents[a] = { ...d.agents[a], ...(x.agents?.[a] ?? {}) };
   return {
-    general: { ...d.general, ...(x.general ?? {}) }, appearance: { ...d.appearance, ...(x.appearance ?? {}) },
+    general: { ...d.general, ...(x.general ?? {}) }, dictation: { ...d.dictation, ...(x.dictation ?? {}) }, appearance: { ...d.appearance, ...(x.appearance ?? {}) },
     agents, team: { ...d.team, ...(x.team ?? {}) }, planner: { ...d.planner, ...(x.planner ?? {}) },
   };
 }
@@ -1479,6 +1559,10 @@ function showSettings() {
         choice([1, 2, 3, 4, 5].map((n) => [String(n), n === 1 ? t('settings.parallel.serial') : tp('count.jobs', n)] as [string, string]), String(st.general.parallel), (v) => { st.general.parallel = Number(v); draw(); })));
       r.append(setLine(t('settings.awake.label'), t('settings.awake.tip'),
         toggle(st.general.keepAwake, st.general.keepAwake ? t('common.on') : t('common.off'), (v) => { st.general.keepAwake = v; draw(); })));
+      if (dictation.engine === 'whisper') {
+        r.append(setLine(t('settings.dictation.label'), t('settings.dictation.tip'),
+          choice([['base', t('settings.dictation.base')], ['small', t('settings.dictation.small')]] as ['base' | 'small', string][], st.dictation.model, (v) => { st.dictation.model = v; draw(); })));
+      }
       const f = sec(t('settings.projects.cap'), t('settings.projects.sub'));
       const row = el('div', 'opts folder'); row.append(el('code', 'path', joinPath(dir, 'Projects')));
       const openF = el('button', '', t('common.open')); openF.onclick = () => invoke('open_folder', { path: joinPath(dir, 'Projects') }).catch((x) => toast(String(x)));
@@ -1551,6 +1635,7 @@ function showSettings() {
     try {
       if (pick !== defaultEffort) await invoke('set_default_effort', { dir, effort: pick });
       settings = mergeSettings(await invoke<Settings>('save_settings', { dir, settings: st }));
+      await loadDictationInfo();
     } catch (e) { toast(String(e)); return; }
     saved = true; defaultEffort = pick; applyTheme(settings.appearance.theme);
     // a new language redraws everything: reload the window
@@ -1856,6 +1941,7 @@ async function main() {
   dir = await invoke<string>('default_dir');
   try { defaultEffort = await invoke<string>('default_effort', { dir }); } catch { /* keep medium */ }
   try { settings = mergeSettings(await invoke<Settings>('settings', { dir })); } catch { /* defaults */ }
+  await loadDictationInfo();
   // an older window kept the theme only in the browser store; the settings file wins once it names one
   if (!forced) applyTheme(settings.appearance.theme === 'system' ? storedTheme() : settings.appearance.theme);
   await refresh();

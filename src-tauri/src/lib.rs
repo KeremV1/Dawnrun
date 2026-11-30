@@ -726,6 +726,124 @@ fn dictate(app: tauri::AppHandle) -> Result<(), String> {
     Err(t("err.no_dictation"))
 }
 
+/// Linux offline dictation state: the running microphone capture, if any.
+#[derive(Default)]
+struct DictationState {
+    #[cfg(target_os = "linux")]
+    recorder: std::sync::Mutex<Option<dawnrun_core::dictation::Recorder>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DictationInfo {
+    /// "system" (Windows, macOS: the OS dictation) | "whisper" (Linux: offline Whisper)
+    engine: &'static str,
+    model: String,
+    downloaded: bool,
+    size_mb: u32,
+}
+
+/// The configured Whisper model (settings.dictation.model), "base" when unreadable.
+#[cfg(target_os = "linux")]
+fn dictation_size(dir: &str) -> dawnrun_core::dictation::ModelSize {
+    use dawnrun_core::dictation::ModelSize;
+    let model = if demo::enabled() {
+        String::new()
+    } else {
+        queue(dir).map(|qp| dawnrun_core::defaults::Settings::load(&qp).dictation.model).unwrap_or_default()
+    };
+    ModelSize::parse(&model).unwrap_or(ModelSize::Base)
+}
+
+/// Which dictation the window should offer, and (on Linux) whether the Whisper model is on disk.
+#[tauri::command]
+fn dictation_info(dir: String) -> DictationInfo {
+    #[cfg(target_os = "linux")]
+    {
+        let size = dictation_size(&dir);
+        DictationInfo {
+            engine: "whisper",
+            model: if size == dawnrun_core::dictation::ModelSize::Small { "small" } else { "base" }.into(),
+            downloaded: dawnrun_core::dictation::is_downloaded(size),
+            size_mb: size.size_mb(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = dir;
+        DictationInfo { engine: "system", model: "base".into(), downloaded: false, size_mb: 0 }
+    }
+}
+
+/// Downloads the configured Whisper model, emitting `dictation-progress` `{ done, total }`.
+#[tauri::command]
+async fn dictation_download(app: tauri::AppHandle, dir: String) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Emitter;
+        let size = dictation_size(&dir);
+        tauri::async_runtime::spawn_blocking(move || {
+            dawnrun_core::dictation::download(size, |done, total| {
+                let _ = app.emit("dictation-progress", serde_json::json!({ "done": done, "total": total }));
+            })
+            .map(|_| ())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, dir);
+        Err(t("err.no_dictation"))
+    }
+}
+
+/// Starts recording from the default microphone.
+#[tauri::command]
+fn dictation_start(state: tauri::State<'_, DictationState>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut slot = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err(t("err.dictation_busy"));
+        }
+        *slot = Some(dawnrun_core::dictation::Recorder::start()?);
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = state;
+        Err(t("err.no_dictation"))
+    }
+}
+
+/// Stops recording and returns the transcribed text (empty when nothing was said).
+#[tauri::command]
+async fn dictation_stop(state: tauri::State<'_, DictationState>, dir: String) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or_else(|| t("err.dictation_idle"))?;
+        let model = dawnrun_core::dictation::model_path(dictation_size(&dir));
+        tauri::async_runtime::spawn_blocking(move || dawnrun_core::dictation::transcribe(&model, &recorder.stop()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (state, dir);
+        Err(t("err.no_dictation"))
+    }
+}
+
+/// Drops a running recording without transcribing it.
+#[tauri::command]
+fn dictation_cancel(state: tauri::State<'_, DictationState>) {
+    #[cfg(target_os = "linux")]
+    drop(state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take());
+    #[cfg(not(target_os = "linux"))]
+    let _ = state;
+}
+
 /// `dawnrun-app --report <id> [--dir <queue>]`: prints a job's run summary as JSON.
 pub fn report_cli(args: &[String]) -> i32 {
     let mut dir = dawnrun_core::paths::default_queue_dir();
@@ -1027,9 +1145,10 @@ pub fn statusline_cli(args: &[String]) -> i32 {
 pub fn run() {
     apply_language(None);
     tauri::Builder::default()
+        .manage(DictationState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }

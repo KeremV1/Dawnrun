@@ -14,5 +14,11 @@ chrono.workspace = true
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 sys-locale = "0.3.2"
 
+# Offline dictation (Whisper) is Linux-only: Windows and macOS use the system's own dictation.
+[target.'cfg(target_os = "linux")'.dependencies]
+whisper-rs = "0.16"
+cpal = "0.17"
+ureq = "3"
+
 [dev-dependencies]
 tempfile.workspace = true

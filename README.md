@@ -34,7 +34,7 @@ You add jobs to a queue. A job is a prompt plus optional attachments. Dawnrun ru
 
 ## Highlights
 
-- **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write them in the window, or dictate them with your system's voice typing (Windows and macOS). Attach images, PDFs or any other file.
+- **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write them in the window, or dictate them: Windows and macOS use the system's voice typing, Linux uses offline Whisper (the model, about 140 MB, is downloaded once; audio never leaves your computer). Attach images, PDFs or any other file.
 - **Quota-aware.** Dawnrun reads both agents' 5-hour and weekly limits live, at no cost. When quota runs low it waits, then resumes the **same conversation** after the reset. Optionally it hands waiting jobs to the other agent instead. Thresholds are set per agent in Settings.
 - **Parallel.** Run 1 to 5 jobs at once. Only one job runs per folder at a time, so two agents never edit the same files.
 - **Teams.** A lead agent splits a job across teammates of either agent, in parallel. See [Teams](#teams).

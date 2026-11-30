@@ -11,6 +11,8 @@ All notable changes to Dawnrun are listed here. The format follows
 - The interface in seven languages: English, Turkish, Russian, German, Spanish, French and
   Portuguese (Brazil). Language and theme follow the system by default.
 - The dictate button starts macOS Dictation on macOS.
+- Offline dictation on Linux with Whisper (whisper.cpp). The Base or Small model is downloaded once
+  on first use; recording and transcription stay on the computer.
 
 ### Changed
 

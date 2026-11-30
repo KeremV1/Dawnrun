@@ -3,6 +3,8 @@
 pub mod agents;
 pub mod attachments;
 pub mod defaults;
+#[cfg(target_os = "linux")]
+pub mod dictation;
 pub mod docx;
 pub mod error;
 pub mod i18n;

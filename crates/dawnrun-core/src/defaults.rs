@@ -157,6 +157,20 @@ impl Default for PlannerSettings {
     }
 }
 
+/// Offline dictation (Linux only; Windows and macOS use the system's dictation).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DictationSettings {
+    /// Whisper model: "base" (fast) | "small" (more accurate).
+    pub model: String,
+}
+
+impl Default for DictationSettings {
+    fn default() -> Self {
+        DictationSettings { model: "base".into() }
+    }
+}
+
 /// The whole settings file (`.data/settings.json`). Every key is optional; missing = today's behaviour.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -167,6 +181,7 @@ pub struct Settings {
     pub agents: Agents,
     pub team: TeamSettings,
     pub planner: PlannerSettings,
+    pub dictation: DictationSettings,
 }
 
 impl Default for Settings {
@@ -178,6 +193,7 @@ impl Default for Settings {
             agents: Agents::default(),
             team: TeamSettings::default(),
             planner: PlannerSettings::default(),
+            dictation: DictationSettings::default(),
         }
     }
 }
@@ -253,6 +269,9 @@ impl Settings {
         if !["leadDoesIt", "otherRole"].contains(&self.team.role_fallback.as_str()) {
             self.team.role_fallback = d.team.role_fallback;
         }
+        if !["base", "small"].contains(&self.dictation.model.as_str()) {
+            self.dictation.model = d.dictation.model;
+        }
         self.planner.switch_below_left = clamp_f(self.planner.switch_below_left, 0.0, 90.0, 25.0);
     }
 }
@@ -319,5 +338,17 @@ mod tests {
         assert_eq!(resolve(&qp, true, None, None).1.as_deref(), Some("high"));
         assert!(std::fs::read_to_string(&qp.settings).unwrap().contains("\"other\""));
         assert!(set_default_effort(&qp, "huge").is_err());
+    }
+
+    #[test]
+    fn dictation_model_is_validated() {
+        let t = tempfile::tempdir().unwrap();
+        let qp = QueuePaths::new(t.path().join("q"));
+        qp.init().unwrap();
+        assert_eq!(Settings::load(&qp).dictation.model, "base");
+        std::fs::write(&qp.settings, r#"{"dictation": {"model": "small"}}"#).unwrap();
+        assert_eq!(Settings::load(&qp).dictation.model, "small");
+        std::fs::write(&qp.settings, r#"{"dictation": {"model": "enormous"}}"#).unwrap();
+        assert_eq!(Settings::load(&qp).dictation.model, "base");
     }
 }
