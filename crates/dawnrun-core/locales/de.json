@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "Die Warteschlange stoppt, sobald die laufenden Jobs fertig sind.",
   "queue.note_quota_wait": "⏳ {agent} wartet auf Kontingent · weiter {time}",
   "queue.agent_missing": "❌ {agent} nicht gefunden — {agent}-Jobs warten.",
+  "queue.agent_no_plan": "❌ Claude Code braucht einen Pro- oder Max-Tarif — Claude-Jobs warten.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → an {to} übergeben",
   "queue.why_low": "hat knappes Kontingent",
   "queue.why_lead": "hat den Lead abgegeben",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "Der in den Einstellungen gesetzte Pfad ist keine Datei.",
   "status.not_found": "Nicht gefunden. Installieren Sie ihn oder geben Sie den Pfad in den Einstellungen an.",
   "status.version_failed": "Gefunden, meldete aber keine Version.",
-  "status.not_signed_in": "Nicht angemeldet. Melden Sie sich einmal im Terminal, in der Editor-Erweiterung oder in der App an."
+  "status.not_signed_in": "Nicht angemeldet. Melden Sie sich einmal im Terminal, in der Editor-Erweiterung oder in der App an.",
+  "status.no_plan": "Angemeldet, aber das Konto hat keinen kostenpflichtigen Tarif. Claude Code braucht Pro, Max, Team oder Enterprise oder API-Abrechnung."
 }

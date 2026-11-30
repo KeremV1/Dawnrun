@@ -6,16 +6,15 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### Added
 
 - Finds the agents in more places: the Claude Code extension and the Claude desktop app, and the extensions of VS Code, VS Code Insiders, Cursor, Windsurf and VSCodium. The newest version wins.
 - Agent status: where each agent was found, its version and whether you are signed in, from free checks only (no prompt, no quota).
 - A path to an agent can be set by hand in Settings; a path that is not a file is reported instead of silently using another copy.
-
-## [0.4.0]
-
-### Added
-
+- The subscription plan of each agent (from the local login, no network). Claude jobs wait with a clear
+  message when Claude Code is signed in without a paid plan; Codex works on every plan, Free included.
 - The interface in seven languages: English, Turkish, Russian, German, Spanish, French and
   Portuguese (Brazil). Language and theme follow the system by default.
 - The dictate button starts macOS Dictation on macOS.
@@ -24,6 +23,10 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ### Changed
 
+- Settings redesigned: aligned rows, segmented controls, switches, a themed language list, and the
+  same size on every tab.
+- Teammates stop getting tasks at 90% of their quota used by default (was 99%).
+- The release workflow runs the full CI on Windows, macOS and Linux before it builds anything.
 - The queue folders have English names (`Waiting`, `Running`, `Done`, `Logs`, `Projects`), and so
   do the files inside. Queues from 0.3 are moved over automatically on first start.
 - The handover note of a switched lead is `.dawnrun/handover.md`.

@@ -32,6 +32,11 @@ pub struct AgentStatus {
     pub custom_path_invalid: bool,
     /// A short reason when something is wrong (in the interface language).
     pub detail: Option<String>,
+    /// Subscription plan, lowercase: "free" | "plus" | "pro" | "max" | "team" | "business" | "enterprise" |
+    /// "edu" | "api" (API billing) | another raw id. None = unknown.
+    pub plan: Option<String>,
+    /// Whether the plan can run jobs. None = unknown.
+    pub plan_ok: Option<bool>,
 }
 
 /// The results of the free probes.
@@ -39,6 +44,8 @@ pub struct AgentStatus {
 pub struct Probe {
     pub version: Option<String>,
     pub signed_in: Option<bool>,
+    pub plan: Option<String>,
+    pub plan_ok: Option<bool>,
 }
 
 struct Output {
@@ -116,6 +123,85 @@ fn claude_signed_in(o: &Output) -> Option<bool> {
     v.get("loggedIn")?.as_bool()
 }
 
+/// Plan from `claude auth status` JSON: (plan, planOk). Claude Code needs a paid plan (Pro, Max, Team,
+/// Enterprise) or API billing; a Claude.ai account without one cannot run jobs.
+fn claude_plan(o: &Output) -> (Option<String>, Option<bool>) {
+    let parse = || -> Option<serde_json::Value> {
+        let start = o.text.find('{')?;
+        let end = o.text.rfind('}')?;
+        serde_json::from_str(o.text.get(start..=end)?).ok()
+    };
+    let Some(v) = parse() else { return (None, None) };
+    if v.get("loggedIn").and_then(|x| x.as_bool()) != Some(true) {
+        return (None, None);
+    }
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let method = text("authMethod");
+    if method.as_deref().is_some_and(|m| m != "claude.ai") {
+        return (Some("api".into()), Some(true));
+    }
+    let plan = text("subscriptionType").or_else(|| text("planTier"));
+    match plan {
+        Some(p) if p != "free" => (Some(p), Some(true)),
+        // a Claude.ai login without a paid plan
+        _ if method.is_some() => (Some("free".into()), Some(false)),
+        _ => (None, None),
+    }
+}
+
+fn b64url_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// The plan of the ChatGPT login in `<home>/auth.json`, read from the id token's `chatgpt_plan_type` claim
+/// (payload only, signature not checked). Nothing else leaves this function: no token, e-mail or
+/// organisation. "api" for an API-key login.
+fn codex_plan_in(home: &std::path::Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join("auth.json")).ok()?).ok()?;
+    let mode = v.get("auth_mode").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+    let jwt = v.pointer("/tokens/id_token").and_then(|x| x.as_str()).filter(|s| !s.is_empty());
+    let Some(jwt) = jwt else {
+        let key = v.get("OPENAI_API_KEY").and_then(|x| x.as_str()).is_some_and(|k| !k.is_empty());
+        return (mode.contains("api") || key).then(|| "api".to_string());
+    };
+    if mode.contains("api") {
+        return Some("api".into());
+    }
+    let payload: serde_json::Value = serde_json::from_slice(&b64url_decode(jwt.split('.').nth(1)?)?).ok()?;
+    let p = payload.get("https://api.openai.com/auth")?.get("chatgpt_plan_type")?.as_str()?.trim().to_lowercase();
+    (!p.is_empty()).then_some(p)
+}
+
+fn codex_plan() -> Option<String> {
+    let home = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from).or_else(|| super::home().map(|h| h.join(".codex")))?;
+    codex_plan_in(&home)
+}
+
+/// Plan check of Claude Code alone (one `auth status` call), for the engine: Some(false) = no usable plan.
+pub fn claude_plan_ok(launcher: &Launcher) -> Option<bool> {
+    run(launcher, &["auth", "status"], LOGIN_TIMEOUT).and_then(|o| claude_plan(&o).1)
+}
+
 /// Fallback for a CLI without `auth status`: the credentials file (Windows, Linux; on macOS the login
 /// lives in the Keychain, so a missing file says nothing).
 fn claude_credentials_hint() -> Option<bool> {
@@ -129,11 +215,22 @@ fn claude_credentials_hint() -> Option<bool> {
 pub fn probe(agent: Agent, launcher: &Launcher) -> Probe {
     std::thread::scope(|s| {
         let v = s.spawn(|| run(launcher, &["--version"], VERSION_TIMEOUT).filter(|o| o.ok).and_then(|o| parse_version(&o.text)));
-        let signed_in = s.spawn(|| match agent {
-            Agent::Codex => run(launcher, &["login", "status"], LOGIN_TIMEOUT).and_then(|o| codex_signed_in(&o)),
-            Agent::Claude => run(launcher, &["auth", "status"], LOGIN_TIMEOUT).and_then(|o| claude_signed_in(&o)).or_else(claude_credentials_hint),
+        let login = s.spawn(|| match agent {
+            Agent::Codex => {
+                let signed_in = run(launcher, &["login", "status"], LOGIN_TIMEOUT).and_then(|o| codex_signed_in(&o));
+                let plan = codex_plan();
+                let plan_ok = plan.as_ref().map(|_| true);
+                (signed_in, plan, plan_ok)
+            }
+            Agent::Claude => {
+                let o = run(launcher, &["auth", "status"], LOGIN_TIMEOUT);
+                let signed_in = o.as_ref().and_then(claude_signed_in).or_else(claude_credentials_hint);
+                let (plan, plan_ok) = o.as_ref().map(claude_plan).unwrap_or((None, None));
+                (signed_in, plan, plan_ok)
+            }
         });
-        Probe { version: v.join().ok().flatten(), signed_in: signed_in.join().ok().flatten() }
+        let (signed_in, plan, plan_ok) = login.join().ok().unwrap_or((None, None, None));
+        Probe { version: v.join().ok().flatten(), signed_in, plan, plan_ok }
     })
 }
 
@@ -153,6 +250,8 @@ pub fn agent_status(agent: Agent, settings: &Settings) -> AgentStatus {
         Some(t("status.version_failed"))
     } else if p.signed_in == Some(false) {
         Some(t("status.not_signed_in"))
+    } else if p.plan_ok == Some(false) {
+        Some(t("status.no_plan"))
     } else {
         None
     };
@@ -168,6 +267,8 @@ pub fn agent_status(agent: Agent, settings: &Settings) -> AgentStatus {
         signed_in: p.signed_in,
         custom_path_invalid: false,
         detail,
+        plan: p.plan,
+        plan_ok: p.plan_ok,
     }
 }
 
@@ -204,6 +305,59 @@ mod tests {
         assert_eq!(claude_signed_in(&o(false, "unknown command")), None);
     }
 
+    fn plan_of(json: &str) -> (Option<String>, Option<bool>) {
+        claude_plan(&Output { ok: true, text: json.into() })
+    }
+
+    #[test]
+    fn claude_plans() {
+        let pro = r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro", "planTier": "pro"}"#;
+        assert_eq!(plan_of(pro), (Some("pro".into()), Some(true)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}"#), (Some("max".into()), Some(true)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": null}"#), (Some("free".into()), Some(false)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "authMethod": "claude.ai"}"#), (Some("free".into()), Some(false)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "free"}"#), (Some("free".into()), Some(false)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "authMethod": "console"}"#), (Some("api".into()), Some(true)));
+        assert_eq!(plan_of(r#"{"loggedIn": true, "subscriptionType": "team"}"#), (Some("team".into()), Some(true)));
+        assert_eq!(plan_of(r#"{"loggedIn": true}"#), (None, None));
+        assert_eq!(plan_of(r#"{"loggedIn": false, "authMethod": "claude.ai"}"#), (None, None));
+        assert_eq!(plan_of("nope"), (None, None));
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut s = String::new();
+        for ch in bytes.chunks(3) {
+            let n = ch.iter().enumerate().fold(0u32, |a, (i, b)| a | (*b as u32) << (16 - 8 * i));
+            for i in 0..=ch.len() {
+                s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+        }
+        s
+    }
+
+    fn write_auth(dir: &std::path::Path, mode: &str, claims: Option<&str>, key: Option<&str>) {
+        let tokens = claims.map(|c| format!(r#","tokens":{{"id_token":"{}.{}.sig","access_token":"x"}}"#, b64(br#"{"alg":"none"}"#), b64(c.as_bytes()))).unwrap_or_default();
+        let key = key.map(|k| format!(r#","OPENAI_API_KEY":"{k}""#)).unwrap_or_default();
+        std::fs::write(dir.join("auth.json"), format!(r#"{{"auth_mode":"{mode}"{key}{tokens}}}"#)).unwrap();
+    }
+
+    #[test]
+    fn codex_plans_from_id_token() {
+        let d = tempfile::tempdir().unwrap();
+        let claims = |p: &str| format!(r#"{{"email":"secret@example.com","https://api.openai.com/auth":{{"chatgpt_plan_type":"{p}","chatgpt_account_id":"x"}}}}"#);
+        write_auth(d.path(), "chatgpt", Some(&claims("free")), None);
+        assert_eq!(codex_plan_in(d.path()).as_deref(), Some("free"));
+        write_auth(d.path(), "chatgpt", Some(&claims("Plus")), None);
+        assert_eq!(codex_plan_in(d.path()).as_deref(), Some("plus"));
+        write_auth(d.path(), "apikey", None, Some("sk-test"));
+        assert_eq!(codex_plan_in(d.path()).as_deref(), Some("api"));
+        write_auth(d.path(), "chatgpt", Some(r#"{"email":"x"}"#), None);
+        assert_eq!(codex_plan_in(d.path()), None);
+        assert_eq!(codex_plan_in(&d.path().join("nowhere")), None);
+        assert_eq!(b64url_decode(&b64(b"hello world!?")).unwrap(), b"hello world!?");
+    }
+
     #[test]
     fn fake_agents_report_version_and_login() {
         if !node_ok() {
@@ -211,11 +365,11 @@ mod tests {
             return;
         }
         let p = probe(Agent::Codex, &fake("fake-app-server.mjs", true));
-        assert_eq!(p, Probe { version: Some("0.130.0".into()), signed_in: Some(true) });
+        assert_eq!((p.version.as_deref(), p.signed_in), (Some("0.130.0"), Some(true)));
         let p = probe(Agent::Codex, &fake("fake-app-server.mjs", false));
         assert_eq!(p.signed_in, Some(false));
         let p = probe(Agent::Claude, &fake("fake-claude.mjs", true));
-        assert_eq!(p, Probe { version: Some("2.1.999".into()), signed_in: Some(true) });
+        assert_eq!((p.version.as_deref(), p.signed_in), (Some("2.1.999"), Some(true)));
         let p = probe(Agent::Claude, &fake("fake-claude.mjs", false));
         assert_eq!(p.signed_in, Some(false));
     }
@@ -234,7 +388,8 @@ mod tests {
     fn print_real_statuses() {
         let s = Settings::default();
         for a in [Agent::Codex, Agent::Claude] {
-            println!("{}: {:?}", a.name(), agent_status(a, &s));
+            let st = agent_status(a, &s);
+            println!("{}: installed={} signedIn={:?} plan={:?} planOk={:?}", a.name(), st.installed, st.signed_in, st.plan, st.plan_ok);
         }
     }
 }

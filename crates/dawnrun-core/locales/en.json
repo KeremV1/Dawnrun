@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "The queue will stop when running jobs finish.",
   "queue.note_quota_wait": "⏳ {agent} waiting for quota · resumes {time}",
   "queue.agent_missing": "❌ {agent} not found — {agent} jobs are waiting.",
+  "queue.agent_no_plan": "❌ Claude Code needs a Pro or Max plan — Claude jobs are waiting.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → handed over to {to}",
   "queue.why_low": "is low on quota",
   "queue.why_lead": "handed over the lead",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "The path set in Settings is not a file.",
   "status.not_found": "Not found. Install it or set its path in Settings.",
   "status.version_failed": "Found, but it did not report a version.",
-  "status.not_signed_in": "Not signed in. Sign in once in the terminal, the editor extension or the app."
+  "status.not_signed_in": "Not signed in. Sign in once in the terminal, the editor extension or the app.",
+  "status.no_plan": "Signed in, but the account has no paid plan. Claude Code needs Pro, Max, Team or Enterprise, or API billing."
 }

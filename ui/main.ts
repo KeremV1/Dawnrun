@@ -135,10 +135,12 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
 interface AgentStatus {
   installed: boolean; path: string | null; source: 'custom' | 'path' | 'installer' | 'desktop' | 'editor' | 'none';
   editor: string | null; version: string | null; signedIn: boolean | null; customPathInvalid: boolean; detail: string | null;
+  plan: string | null; planOk: boolean | null;
 }
 type AgentStatuses = Record<Agent, AgentStatus>;
-type AgentState = 'off' | 'missing' | 'signedOut' | 'ready' | 'checking';
+type AgentState = 'off' | 'missing' | 'signedOut' | 'noPlan' | 'ready' | 'checking';
 const INSTALL_URL: Record<Agent, string> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
+const PLANS_URL = 'https://claude.com/pricing';
 const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude' };
 let agentStatus: AgentStatuses | null = null;
 let agentChecking = false;
@@ -153,6 +155,7 @@ function agentState(a: Agent, enabled = isOn(a)): AgentState {
   if (!s) return 'checking';
   if (!s.installed || s.customPathInvalid) return 'missing';
   if (s.signedIn === false) return 'signedOut';
+  if (s.planOk === false) return 'noPlan';
   return 'ready';
 }
 const isMissing = (a: Agent) => { const s = agentStatus?.[a]; return !!s && (!s.installed || s.customPathInvalid); };
@@ -163,13 +166,14 @@ function agentProblem(a: Agent): string | null {
   if (s.customPathInvalid) return t('agent.problem.badPath', { agent: AGENT_NAME[a] });
   if (!s.installed) return t('agent.problem.missing', { agent: AGENT_NAME[a] });
   if (s.signedIn === false) return t('agent.problem.signedOut', { agent: AGENT_NAME[a] });
+  if (s.planOk === false) return t('agent.problem.noPlan', { agent: AGENT_NAME[a] });
   return null;
 }
 function statusChip(a: Agent, enabled = isOn(a)) {
   const st = agentState(a, enabled);
   const badPath = st === 'missing' && !!agentStatus?.[a].customPathInvalid;
   const text = agentChecking && st !== 'off' ? t('agent.st.checking') : badPath ? t('agent.st.badPath') : t(`agent.st.${st}` as MessageKey);
-  const tone = st === 'ready' ? 'ok' : st === 'missing' ? 'bad' : st === 'signedOut' ? 'warn' : 'idle';
+  const tone = st === 'ready' ? 'ok' : st === 'missing' ? 'bad' : st === 'signedOut' || st === 'noPlan' ? 'warn' : 'idle';
   const checking = agentChecking && st !== 'off';
   const c = el('span', `astat ${checking ? 'idle' : tone}`);
   if (checking) c.append(el('i', 'spin'));
@@ -211,19 +215,31 @@ function signInCommand(a: Agent) {
 /** What to do when the agent can't run: install link, or the sign-in command. */
 function agentHint(a: Agent, withCheck = true): HTMLElement | null {
   const st = agentState(a);
-  if (st !== 'missing' && st !== 'signedOut') return null;
+  if (st !== 'missing' && st !== 'signedOut' && st !== 'noPlan') return null;
   const box = el('div', 'agent-hint');
   const acts = el('div', 'agent-hint-acts');
   if (st === 'missing') {
     const bad = !!agentStatus?.[a].customPathInvalid;
     box.append(el('span', '', bad ? t('agent.hint.badPath', { agent: AGENT_NAME[a] }) : t('agent.hint.install', { agent: AGENT_NAME[a] })));
     acts.append(installLink(a));
+  } else if (st === 'noPlan') {
+    box.append(el('span', '', t('agent.hint.noPlan', { agent: AGENT_NAME[a] })));
+    const plans = el('button', 'link-btn', t('agent.seePlans'));
+    plans.onclick = () => void openUrl(PLANS_URL).catch((e) => toast(String(e)));
+    acts.append(plans);
   } else {
     box.append(el('span', '', t('agent.hint.signIn')), signInCommand(a));
   }
   if (withCheck) acts.append(checkAgainButton());
   if (acts.childElementCount) box.append(acts);
   return box;
+}
+/** "Pro plan", "Free plan", "API billing"; empty when the plan is unknown. */
+function planLabel(s: AgentStatus): string {
+  if (!s.plan) return '';
+  if (s.plan === 'api') return t('agent.plan.api');
+  const name = s.plan === 'free' ? t('agent.plan.free') : s.plan.charAt(0).toUpperCase() + s.plan.slice(1);
+  return t('agent.planLine', { plan: name });
 }
 function sourceLabel(s: AgentStatus): string {
   switch (s.source) {
@@ -1407,7 +1423,7 @@ function agentOpt(a: Agent, selected: boolean, onPick: () => void) {
   const b = opt(AGENT_NAME[a], selected, a, onPick);
   if (!isOn(a) && !selected) { b.classList.add('inactive'); b.onclick = null; b.title = OFF(a); b.append(el('span', 'soon', t('agent.off'))); return b; }
   const problem = isOn(a) ? agentProblem(a) : null;
-  if (problem) { b.title = problem; b.append(el('span', 'soon', t(agentState(a) === 'signedOut' ? 'agent.st.signedOut' : 'agent.st.missing'))); }
+  if (problem) { b.title = problem; b.append(el('span', 'soon', t(({ signedOut: 'agent.st.signedOut', noPlan: 'agent.st.noPlan' } as Partial<Record<AgentState, MessageKey>>)[agentState(a)] ?? 'agent.st.missing'))); }
   return b;
 }
 function opt(text: string, selected: boolean, agent: Agent | null, onPick: () => void, title?: string) {
@@ -1804,7 +1820,7 @@ function showSettings() {
         const hint = c.enabled ? agentHint(ag, false) : null;
         if (hint) card.append(hint);
         else {
-          const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s)].filter(Boolean).join(' · ') : '';
+          const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(s)].filter(Boolean).join(' · ') : '';
           if (info) card.append(el('div', 'muted small', info));
         }
         const shown = c.path || s?.path || '';

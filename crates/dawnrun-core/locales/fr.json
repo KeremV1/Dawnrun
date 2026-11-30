@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "La file s'arrêtera à la fin des tâches en cours.",
   "queue.note_quota_wait": "⏳ {agent} attend le quota · reprise {time}",
   "queue.agent_missing": "❌ {agent} introuvable — les tâches {agent} sont en attente.",
+  "queue.agent_no_plan": "❌ Claude Code nécessite un abonnement Pro ou Max — les tâches Claude sont en attente.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → confiée à {to}",
   "queue.why_low": "n'a presque plus de quota",
   "queue.why_lead": "a passé la main comme responsable",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "Le chemin défini dans les réglages n’est pas un fichier.",
   "status.not_found": "Introuvable. Installez-le ou indiquez son chemin dans les réglages.",
   "status.version_failed": "Trouvé, mais il n’a pas indiqué sa version.",
-  "status.not_signed_in": "Non connecté. Connectez-vous une fois dans le terminal, l’extension de l’éditeur ou l’application."
+  "status.not_signed_in": "Non connecté. Connectez-vous une fois dans le terminal, l’extension de l’éditeur ou l’application.",
+  "status.no_plan": "Connecté, mais le compte n'a pas d'abonnement payant. Claude Code nécessite Pro, Max, Team ou Enterprise, ou une facturation API."
 }

@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "Çalışan işler bitince sıra duracak.",
   "queue.note_quota_wait": "⏳ {agent} kota beklemesi · devam {time}",
   "queue.agent_missing": "❌ {agent} bulunamadı — {agent} işleri bekliyor.",
+  "queue.agent_no_plan": "❌ Claude Code için Pro ya da Max planı gerekir — Claude işleri bekliyor.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → {to} ajanına devredildi",
   "queue.why_low": "kotası azaldı",
   "queue.why_lead": "yönetimi devretti",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "Ayarlar'da verilen yol bir dosya değil.",
   "status.not_found": "Bulunamadı. Kurun ya da yolunu Ayarlar'dan verin.",
   "status.version_failed": "Bulundu, ama sürüm bilgisi vermedi.",
-  "status.not_signed_in": "Oturum açılmamış. Terminalde, editör eklentisinde ya da uygulamada bir kez oturum açın."
+  "status.not_signed_in": "Oturum açılmamış. Terminalde, editör eklentisinde ya da uygulamada bir kez oturum açın.",
+  "status.no_plan": "Oturum açık ama hesapta ücretli plan yok. Claude Code için Pro, Max, Team ya da Enterprise planı veya API faturalandırması gerekir."
 }

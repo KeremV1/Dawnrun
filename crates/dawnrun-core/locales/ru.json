@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "Очередь остановится, когда завершатся выполняющиеся задачи.",
   "queue.note_quota_wait": "⏳ {agent} ждёт квоту · продолжит {time}",
   "queue.agent_missing": "❌ {agent} не найден — задачи {agent} ожидают.",
+  "queue.agent_no_plan": "❌ Для Claude Code нужен тариф Pro или Max — задачи Claude ожидают.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → передано агенту {to}",
   "queue.why_low": "почти исчерпал квоту",
   "queue.why_lead": "передал роль ведущего",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "Путь из настроек не указывает на файл.",
   "status.not_found": "Не найден. Установите его или укажите путь в настройках.",
   "status.version_failed": "Найден, но не сообщил версию.",
-  "status.not_signed_in": "Вход не выполнен. Войдите один раз в терминале, в расширении редактора или в приложении."
+  "status.not_signed_in": "Вход не выполнен. Войдите один раз в терминале, в расширении редактора или в приложении.",
+  "status.no_plan": "Вход выполнен, но у аккаунта нет платного тарифа. Для Claude Code нужен Pro, Max, Team или Enterprise либо оплата по API."
 }

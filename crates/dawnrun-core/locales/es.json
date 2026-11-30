@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "La cola se detendrá cuando terminen las tareas en curso.",
   "queue.note_quota_wait": "⏳ {agent} esperando cuota · se reanuda {time}",
   "queue.agent_missing": "❌ {agent} no encontrado — las tareas de {agent} están en espera.",
+  "queue.agent_no_plan": "❌ Claude Code necesita un plan Pro o Max — las tareas de Claude están en espera.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → traspasada a {to}",
   "queue.why_low": "tiene poca cuota",
   "queue.why_lead": "traspasó el liderazgo",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "La ruta indicada en Ajustes no es un archivo.",
   "status.not_found": "No encontrado. Instálalo o indica su ruta en Ajustes.",
   "status.version_failed": "Encontrado, pero no informó su versión.",
-  "status.not_signed_in": "Sin sesión iniciada. Inicia sesión una vez en la terminal, en la extensión del editor o en la aplicación."
+  "status.not_signed_in": "Sin sesión iniciada. Inicia sesión una vez en la terminal, en la extensión del editor o en la aplicación.",
+  "status.no_plan": "Sesión iniciada, pero la cuenta no tiene un plan de pago. Claude Code necesita Pro, Max, Team o Enterprise, o facturación por API."
 }

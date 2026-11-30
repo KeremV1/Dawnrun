@@ -403,6 +403,8 @@ struct Engine<'a> {
     noted: [bool; 2],
     stopped_agent: [bool; 2],
     unavailable: [bool; 2],
+    /// Last Claude plan check: when, and whether the account has no usable plan.
+    claude_plan: Option<(Instant, bool)>,
     board_at: Instant,
     summary: EngineSummary,
     mcp: Option<Launcher>,
@@ -467,6 +469,7 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
         noted: [false; 2],
         stopped_agent: [false; 2],
         unavailable: [false; 2],
+        claude_plan: None,
         board_at: Instant::now(),
         summary: EngineSummary::default(),
         mcp: opts.mcp,
@@ -727,6 +730,21 @@ impl Engine<'_> {
             self.log(Some(a), msg);
             return (Gate::Skip, None);
         };
+        // Claude Code needs a paid plan or API billing: re-checked at most every 10 minutes, logged once.
+        if a == Agent::Claude {
+            let stale = self.claude_plan.is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(600));
+            if stale {
+                let was = self.claude_plan.is_some_and(|(_, no)| no);
+                let no = agents::status::claude_plan_ok(&launcher) == Some(false);
+                self.claude_plan = Some((Instant::now(), no));
+                if no && !was {
+                    self.log(Some(a), t("queue.agent_no_plan"));
+                }
+            }
+            if self.claude_plan.is_some_and(|(_, no)| no) {
+                return (Gate::Skip, None);
+            }
+        }
         let same = self.active.iter().filter(|x| x.agent == a).count();
         // 5-hour wait point: the agent's minLeft5h, raised with each job of it already running (cap 60).
         let cfg = self.settings.agent(a.key()).cloned().unwrap_or_default();

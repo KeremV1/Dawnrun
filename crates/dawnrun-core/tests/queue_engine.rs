@@ -694,3 +694,21 @@ fn disabled_agent_keeps_its_jobs_waiting() {
     assert_eq!(e.item(&cx).state, State::Done);
     assert!(e.records(&e.claude_rec).is_empty());
 }
+
+#[test]
+fn claude_without_a_paid_plan_is_not_started() {
+    let Some(e) = env() else { return };
+    let y = e.add("y", "claude", None, "happy");
+    let mut o = e.opts();
+    o.claude = Some(Launcher {
+        program: "node".into(),
+        pre_args: vec![fake("fake-claude.mjs")],
+        env: vec![("FAKE_RECORD".into(), e.claude_rec.to_string_lossy().into_owned()), ("FAKE_PLAN".into(), "none".into())],
+    });
+    let h = e.spawn(o);
+    wait_for("no-plan message", || e.has_event("Claude Code"));
+    queue::request_stop(&e.qp, true).unwrap();
+    h.join().unwrap();
+    assert_eq!(e.item(&y).state, State::Waiting);
+    assert!(e.records(&e.claude_rec).is_empty());
+}

@@ -11,6 +11,7 @@
   "queue.note_stopping_after": "A fila vai parar quando as tarefas em execução terminarem.",
   "queue.note_quota_wait": "⏳ {agent} aguardando cota · retoma {time}",
   "queue.agent_missing": "❌ {agent} não encontrado — as tarefas de {agent} estão aguardando.",
+  "queue.agent_no_plan": "❌ O Claude Code precisa de um plano Pro ou Max — as tarefas do Claude estão aguardando.",
   "queue.handover": "↪ \"{title}\" · {from} {why} → transferida para {to}",
   "queue.why_low": "está com pouca cota",
   "queue.why_lead": "transferiu a liderança",
@@ -119,5 +120,6 @@
   "status.custom_invalid": "O caminho definido em Configurações não é um arquivo.",
   "status.not_found": "Não encontrado. Instale-o ou defina o caminho em Configurações.",
   "status.version_failed": "Encontrado, mas não informou a versão.",
-  "status.not_signed_in": "Sem login. Entre uma vez no terminal, na extensão do editor ou no aplicativo."
+  "status.not_signed_in": "Sem login. Entre uma vez no terminal, na extensão do editor ou no aplicativo.",
+  "status.no_plan": "Login feito, mas a conta não tem plano pago. O Claude Code precisa de Pro, Max, Team ou Enterprise, ou de cobrança por API."
 }
