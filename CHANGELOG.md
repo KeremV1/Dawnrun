@@ -6,6 +6,10 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0]
+
+The first version delivered through the in-app update of 0.4.0. No other changes.
+
 ## [0.4.0]
 
 ### Added
@@ -61,6 +65,7 @@ Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
 - The window text is Turkish for now; an English interface is on the roadmap.
 - Installers are not code-signed yet.
 
-[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/KeremV1/Dawnrun/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KeremV1/Dawnrun/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KeremV1/Dawnrun/releases/tag/v0.3.0
