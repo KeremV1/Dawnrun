@@ -726,6 +726,7 @@ version = "0.3.0"
 dependencies = [
  "chrono",
  "dawnrun-core",
+ "objc2",
  "serde",
  "serde_json",
  "tauri",

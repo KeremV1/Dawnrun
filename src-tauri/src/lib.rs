@@ -658,9 +658,11 @@ fn save_pasted(dir: String, name: String, data: Vec<u8>) -> Result<String, Strin
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Opens Windows voice typing (Win+H) for the focused text box.
+/// Starts the system's own dictation for the focused text box:
+/// Windows voice typing (Win+H) or macOS Dictation.
 #[tauri::command]
-fn dictate() -> Result<(), String> {
+fn dictate(app: tauri::AppHandle) -> Result<(), String> {
+    let _ = &app;
     #[cfg(windows)]
     {
         #[link(name = "user32")]
@@ -679,8 +681,23 @@ fn dictate() -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(windows))]
-    Err("Dikte yalnız Windows'ta bu düğmeyle açılır; sisteminizin dikte kısayolunu kullanın.".into())
+    #[cfg(target_os = "macos")]
+    {
+        // AppKit wants the main thread; `startDictation:` travels the responder chain to the focused web view.
+        app.run_on_main_thread(|| {
+            use objc2::runtime::{AnyObject, Bool};
+            use objc2::{class, msg_send, sel};
+            // SAFETY: NSApplication exists once Tauri runs; the nil target sends the action to the first responder.
+            unsafe {
+                let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                let none: *mut AnyObject = std::ptr::null_mut();
+                let _: Bool = msg_send![ns_app, sendAction: sel!(startDictation:), to: none, from: none];
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Err("no system dictation on this platform".into())
 }
 
 /// `dawnrun-app --report <id> [--dir <queue>]`: prints a job's run summary as JSON.

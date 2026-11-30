@@ -974,13 +974,15 @@ function reportSection(it: Item) {
 }
 
 // ---------------------------------------------------------------- dictation, composer
-/** 🎤 button: puts the cursor in the box and opens Windows voice typing (Win+H). */
-/** Win+H voice typing exists only on Windows; elsewhere the system's own dictation shortcut works in any box. */
+/** 🎤 button: puts the cursor in the box and starts the system's dictation (Windows Win+H, macOS Dictation). */
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
+const IS_MAC = /Mac OS X|Macintosh/i.test(navigator.userAgent);
 function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
   const b = el('button', 'mic', '🎤 Dikte');
-  b.title = 'Sesle yaz: Windows sesle yazma açılır (Win+H). Konuşman imlecin olduğu yere yazılır.';
-  b.hidden = !IS_WINDOWS;
+  b.title = IS_MAC
+    ? 'Sesle yaz: macOS Dikte açılır. Konuşman imlecin olduğu yere yazılır. Dikte kapalıysa Sistem Ayarları › Klavye › Dikte bölümünden açılır.'
+    : 'Sesle yaz: Windows sesle yazma açılır (Win+H). Konuşman imlecin olduğu yere yazılır.';
+  b.hidden = !IS_WINDOWS && !IS_MAC;
   b.onclick = async () => {
     target.focus();
     try { await invoke('dictate'); } catch (e) { toast(String(e)); }
