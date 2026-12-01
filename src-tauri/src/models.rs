@@ -41,22 +41,28 @@ pub struct ModelLists {
 #[derive(Deserialize)]
 struct CacheFile {
     models: Vec<ModelInfo>,
+    /// Format of the cached names; an older cache is refreshed instead of trusted (offline it still serves).
+    #[serde(default)]
+    v: u32,
 }
+const CACHE_V: u32 = 2;
 
 /// Cached list, refreshed live when older than 6 hours (or `force`); a failed refresh falls back to the cache.
 fn cached_list(cache: &Path, agent: &str, force: bool, fetch: impl FnOnce() -> Option<Vec<ModelInfo>>) -> (Vec<ModelInfo>, String) {
     let age = std::fs::metadata(cache).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
-    let cached = || -> Option<Vec<ModelInfo>> {
+    let read = || -> Option<CacheFile> {
         let text = std::fs::read_to_string(cache).ok()?;
-        serde_json::from_str::<CacheFile>(text.trim_start_matches('\u{feff}')).ok().map(|c| c.models)
+        serde_json::from_str::<CacheFile>(text.trim_start_matches('\u{feff}')).ok()
     };
-    if age.is_some_and(|a| a < Duration::from_secs(6 * 3600)) && !force {
+    let cached = || read().map(|c| c.models);
+    let current = read().is_some_and(|c| c.v >= CACHE_V);
+    if age.is_some_and(|a| a < Duration::from_secs(6 * 3600)) && !force && current {
         if let Some(m) = cached() {
             return (m, "cache".into());
         }
     }
     if let Some(live) = fetch() {
-        let body = json!({ "agent": agent, "fetched": unix_now(), "models": live });
+        let body = json!({ "agent": agent, "fetched": unix_now(), "v": CACHE_V, "models": live });
         let tmp = cache.with_extension("json.tmp");
         if std::fs::write(&tmp, serde_json::to_string_pretty(&body).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, cache);
@@ -116,7 +122,7 @@ fn fetch_claude(exe: &Path) -> Option<Vec<ModelInfo>> {
                 let id = m.get("value")?.as_str()?.to_string();
                 let resolved = m.get("resolvedModel").and_then(Value::as_str).unwrap_or(&id).to_string();
                 Some(ModelInfo {
-                    name: m.get("displayName").and_then(Value::as_str).unwrap_or(&id).to_string(),
+                    name: claude_name(m.get("displayName").and_then(Value::as_str).unwrap_or(&id), &resolved),
                     description: m.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
                     efforts: m
                         .get("supportedEffortLevels")
@@ -147,6 +153,30 @@ fn fetch_claude(exe: &Path) -> Option<Vec<ModelInfo>> {
 }
 
 /// `find` locates the program (Settings path first); it only runs when the cache is stale.
+/// The name a person knows a Claude model by: "Opus 5.5" from `claude-opus-5-5[1m]`. Some Claude Code
+/// versions name models by context size ("Opus (1M context)"); the size is not part of the model's name.
+fn claude_name(display: &str, resolved: &str) -> String {
+    let id = resolved.split('[').next().unwrap_or(resolved);
+    let parts: Vec<&str> = id.strip_prefix("claude-").unwrap_or("").split('-').collect();
+    if let [family, major, rest @ ..] = parts.as_slice() {
+        if !family.is_empty() && major.chars().all(|c| c.is_ascii_digit()) {
+            let minor = rest.first().filter(|m| !m.is_empty() && m.len() <= 2 && m.chars().all(|c| c.is_ascii_digit()));
+            let mut name = family[..1].to_uppercase() + &family[1..];
+            name.push(' ');
+            name.push_str(major);
+            if let Some(minor) = minor {
+                name.push('.');
+                name.push_str(minor);
+            }
+            return name;
+        }
+    }
+    match display.find(" (") {
+        Some(i) if display.ends_with(')') && display[i..].to_lowercase().contains("context") => display[..i].to_string(),
+        _ => display.to_string(),
+    }
+}
+
 pub fn claude_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std::path::PathBuf>) -> (Vec<ModelInfo>, String) {
     cached_list(cache, "claude", force, || find().and_then(|exe| fetch_claude(&exe)))
 }
@@ -225,4 +255,19 @@ pub fn codex_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::claude_name;
+
+    #[test]
+    fn claude_models_are_named_by_family_and_version() {
+        assert_eq!(claude_name("Opus (1M context)", "claude-opus-5-5[1m]"), "Opus 5.5");
+        assert_eq!(claude_name("Sonnet", "claude-sonnet-5-5"), "Sonnet 5.5");
+        assert_eq!(claude_name("Haiku", "claude-haiku-5-5-20261101"), "Haiku 5.5");
+        assert_eq!(claude_name("Fable", "claude-fable-5-2"), "Fable 5.2");
+        assert_eq!(claude_name("Opus (1M context)", "opus"), "Opus");
+        assert_eq!(claude_name("Custom", "my-model"), "Custom");
+    }
 }

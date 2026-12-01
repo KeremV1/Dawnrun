@@ -217,7 +217,7 @@ const ptBR: Locale = {
   "report.timeline": "LINHA DO TEMPO · passe o mouse para ver detalhes",
   "report.unreadable": "não foi possível ler: {err}",
   "dictate.btn": "🎤 Ditar",
-  "dictate.tipMac": "Digite por voz: o Ditado do macOS é aberto. O que você falar é digitado onde está o cursor. Se o Ditado estiver desativado, ative em Ajustes do Sistema › Teclado › Ditado.",
+  "dictate.tipMac": "Digite por voz: o Ditado do macOS começa e digita onde está o cursor. Seu atalho de Ditado também funciona (por exemplo, pressione Control duas vezes). Se o Ditado estiver desativado, ative em Ajustes do Sistema › Teclado › Ditado.",
   "dictate.tipWin": "Digite por voz: a digitação por voz do Windows é aberta (Win+H). O que você falar é digitado onde está o cursor.",
   "dictate.tipWhisper": "Digite por voz: toque para gravar e toque de novo para parar. A fala é convertida em texto offline neste computador e inserida onde está o cursor.",
   "dictate.stop": "■ Parar · {s} s",

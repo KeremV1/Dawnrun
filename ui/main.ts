@@ -1263,8 +1263,13 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
   b.title = whisper ? t('dictate.tipWhisper') : IS_MAC ? t('dictate.tipMac') : t('dictate.tipWin');
   b.hidden = !whisper && !IS_WINDOWS && !IS_MAC;
   if (!whisper) {
+    // Keep the caret in the text box: a click would move focus to the button, and system dictation
+    // (macOS especially) would then start with nothing to type into.
+    b.onmousedown = (e) => e.preventDefault();
     b.onclick = async () => {
-      target.focus();
+      if (document.activeElement !== target) target.focus();
+      // let WebKit settle the focused text field before the system starts listening
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       try { await invoke('dictate'); } catch (e) { toast(String(e)); }
     };
     return b;

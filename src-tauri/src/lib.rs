@@ -782,7 +782,17 @@ fn dictate(app: tauri::AppHandle) -> Result<(), String> {
                     let web = wv.inner() as *mut AnyObject;
                     let ns_window = wv.ns_window() as *mut AnyObject;
                     if !web.is_null() && !ns_window.is_null() {
-                        let _: Bool = msg_send![ns_window, makeFirstResponder: web];
+                        // Only when the web view (or a view inside it) is not already first responder:
+                        // resigning and re-taking it would end the text field's input session.
+                        let fr: *mut AnyObject = msg_send![ns_window, firstResponder];
+                        let inside = !fr.is_null()
+                            && (fr == web || {
+                                let is_view: Bool = msg_send![fr, respondsToSelector: sel!(isDescendantOf:)];
+                                is_view.as_bool() && { let d: Bool = msg_send![fr, isDescendantOf: web]; d.as_bool() }
+                            });
+                        if !inside {
+                            let _: Bool = msg_send![ns_window, makeFirstResponder: web];
+                        }
                     }
                     let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                     let none: *mut AnyObject = std::ptr::null_mut();

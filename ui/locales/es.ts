@@ -217,7 +217,7 @@ const es: Locale = {
   "report.timeline": "LÍNEA DE TIEMPO · pasa el cursor para ver detalles",
   "report.unreadable": "no se pudo leer: {err}",
   "dictate.btn": "🎤 Dictar",
-  "dictate.tipMac": "Escribe con la voz: se abre el Dictado de macOS. Lo que digas se escribe donde esté el cursor. Si el Dictado está desactivado, actívalo en Ajustes del Sistema › Teclado › Dictado.",
+  "dictate.tipMac": "Escribe con la voz: se inicia el Dictado de macOS y escribe donde está el cursor. Tu atajo de Dictado también funciona (por ejemplo, pulsa Control dos veces). Si el Dictado está desactivado, actívalo en Ajustes del Sistema › Teclado › Dictado.",
   "dictate.tipWin": "Escribe con la voz: se abre el dictado por voz de Windows (Win+H). Lo que digas se escribe donde esté el cursor.",
   "dictate.tipWhisper": "Escribe con la voz: pulsa para grabar y vuelve a pulsar para detener. El habla se convierte en texto sin conexión en este equipo y se escribe donde está el cursor.",
   "dictate.stop": "■ Detener · {s} s",
