@@ -381,6 +381,7 @@ const fr: Locale = {
   "stop.waitingText.other": "{n} tâches · restent dans le dossier",
   "remove.title": "Retirer une tâche",
   "remove.sub": "Retire la copie dans la file d'une tâche en attente ou en échec (votre fichier d'origine reste où il est). Une tâche terminée est seulement retirée de la liste ; son fichier est dans « Done » et ses journaux sont conservés.",
+  "remove.allDone": "Retirer toutes les terminées ({n})",
   "remove.empty": "Aucune tâche à retirer · une tâche en cours ne peut pas être retirée.",
   "remove.donePrefix": "Terminée · ",
   "remove.failedPrefix": "Échec · ",

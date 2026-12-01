@@ -1275,8 +1275,8 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
     // Windows voice typing toggles with Win+H itself and stops on silence: one press starts or stops it.
     if (!IS_MAC) { b.onclick = () => void start(); return b; }
     // macOS: the button becomes "Stop" while Dictation listens. macOS ends Dictation, keeping what was said,
-    // when the text box loses focus, so Stop (or 15 s without new text) takes the focus away for a moment.
-    const QUIET_MS = 15_000;
+    // when the text box loses focus, so Stop (or 30 s without new text) takes the focus away for a moment.
+    const QUIET_MS = 30_000;
     let listening = false;
     let quiet = 0;
     const onText = () => { if (listening) { window.clearTimeout(quiet); quiet = window.setTimeout(stop, QUIET_MS); } };
@@ -2208,13 +2208,29 @@ function showRemove() {
       const btn = el('button', it.state === 'done' ? '' : 'bad', it.state === 'done' ? t('remove.fromList') : t('remove.remove'));
       btn.onclick = async () => {
         if (snap?.demo) { toast(t('demo.noChange')); return; }
-        try { await invoke('remove_item', { dir, id: it.id }); await refresh(); fill(); } catch (e) { toast(String(e)); }
+        try { await invoke('remove_item', { dir, id: it.id }); await refresh(); fill(); syncClear(); } catch (e) { toast(String(e)); }
       };
       li.append(modelChip(it), grow, btn); list.append(li);
     }
   };
-  fill();
-  const actions = el('div', 'actions'); const done = el('button', '', t('common.done')); done.onclick = closeDialog; actions.append(done);
+  // All finished jobs off the list at once (their files stay in Done, their logs and reports are kept).
+  const clearDone = el('button', '');
+  const syncClear = () => {
+    const n = (snap?.items ?? []).filter((i) => i.state === 'done').length;
+    clearDone.hidden = n === 0; clearDone.textContent = t('remove.allDone', { n });
+  };
+  clearDone.onclick = async () => {
+    if (snap?.demo) { toast(t('demo.noChange')); return; }
+    clearDone.disabled = true;
+    for (const it of (snap?.items ?? []).filter((i) => i.state === 'done')) {
+      try { await invoke('remove_item', { dir, id: it.id }); } catch (e) { toast(String(e)); break; }
+    }
+    clearDone.disabled = false;
+    await refresh(); fill(); syncClear();
+  };
+  const fillAll = () => { fill(); syncClear(); };
+  fillAll();
+  const actions = el('div', 'actions'); const done = el('button', '', t('common.done')); done.onclick = closeDialog; actions.append(clearDone, done);
   box.append(list, actions); dlg.append(box); dlg.hidden = false;
   dlg.onclick = (e) => { if (e.target === dlg) closeDialog(); };
 }

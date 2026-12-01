@@ -381,6 +381,7 @@ const tr: Messages = {
   "stop.waitingText.other": "{n} iş · klasörde kalır",
   "remove.title": "İş çıkar",
   "remove.sub": "Bekleyen ve hatalı işin sıradaki kopyası silinir (asıl dosyan yerinde kalır). Biten iş yalnız listeden kalkar; dosyası \"Done\" klasöründe, kayıtları duruyor.",
+  "remove.allDone": "Bitenlerin hepsini kaldır ({n})",
   "remove.empty": "Çıkarılabilecek iş yok · çalışan iş çıkarılamaz.",
   "remove.donePrefix": "Bitti · ",
   "remove.failedPrefix": "Hatalı · ",

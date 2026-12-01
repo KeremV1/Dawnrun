@@ -380,6 +380,7 @@ export const en = {
   "stop.waitingText.other": "{n} jobs · stay in the folder",
   "remove.title": "Remove job",
   "remove.sub": "Removes the queue copy of a waiting or failed job (your original file stays where it is). A finished job is only taken off the list; its file is in \"Done\" and its logs are kept.",
+  "remove.allDone": "Remove all finished ({n})",
   "remove.empty": "No jobs can be removed · a running job cannot be removed.",
   "remove.donePrefix": "Done · ",
   "remove.failedPrefix": "Failed · ",

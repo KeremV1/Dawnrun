@@ -381,6 +381,7 @@ const es: Locale = {
   "stop.waitingText.other": "{n} tareas · se quedan en la carpeta",
   "remove.title": "Quitar tarea",
   "remove.sub": "Quita la copia en la cola de una tarea en espera o fallida (tu archivo original se queda donde está). Una tarea terminada solo se quita de la lista; su archivo está en \"Done\" y sus registros se conservan.",
+  "remove.allDone": "Quitar todas las terminadas ({n})",
   "remove.empty": "No hay tareas que se puedan quitar · una tarea en curso no se puede quitar.",
   "remove.donePrefix": "Hecha · ",
   "remove.failedPrefix": "Fallida · ",

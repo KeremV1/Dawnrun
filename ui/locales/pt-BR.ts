@@ -381,6 +381,7 @@ const ptBR: Locale = {
   "stop.waitingText.other": "{n} tarefas · ficam na pasta",
   "remove.title": "Remover tarefa",
   "remove.sub": "Remove a cópia na fila de uma tarefa aguardando ou com falha (seu arquivo original continua onde está). Uma tarefa concluída só sai da lista; o arquivo dela está em \"Done\" e os logs são mantidos.",
+  "remove.allDone": "Remover todas as concluídas ({n})",
   "remove.empty": "Nenhuma tarefa pode ser removida · uma tarefa em execução não pode ser removida.",
   "remove.donePrefix": "Concluída · ",
   "remove.failedPrefix": "Falhou · ",

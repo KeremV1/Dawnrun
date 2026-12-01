@@ -6,12 +6,17 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.5.2]
+## [0.5.3]
+
+### Added
+
+- "Remove all finished" in the Remove job window: finished jobs leave the list in one click (their
+  files stay in Done, logs and reports are kept).
 
 ### Changed
 
 - macOS: while Dictation listens, the dictate button reads "Stop" and ends it (what was said stays in
-  the text box). Dictation also ends after 15 seconds without new text.
+  the text box). Dictation also ends after 30 seconds without new text.
 - The dictate button shows no seconds counter while listening (Linux too); red "Stop" is enough.
 
 ## [0.5.1]
@@ -111,8 +116,8 @@ Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
 - The window text is Turkish for now; an English interface is on the roadmap.
 - Installers are not code-signed yet.
 
-[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.2...HEAD
-[0.5.2]: https://github.com/KeremV1/Dawnrun/compare/v0.5.1...v0.5.2
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/KeremV1/Dawnrun/compare/v0.5.1...v0.5.3
 [0.5.1]: https://github.com/KeremV1/Dawnrun/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KeremV1/Dawnrun/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KeremV1/Dawnrun/compare/v0.3.0...v0.4.0

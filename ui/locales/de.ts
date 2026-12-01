@@ -381,6 +381,7 @@ const de: Locale = {
   "stop.waitingText.other": "{n} Jobs · bleiben im Ordner",
   "remove.title": "Job entfernen",
   "remove.sub": "Entfernt die Warteschlangenkopie eines wartenden oder fehlgeschlagenen Jobs (deine Originaldatei bleibt, wo sie ist). Ein fertiger Job wird nur aus der Liste genommen; seine Datei liegt in „Done“, seine Logs bleiben erhalten.",
+  "remove.allDone": "Alle fertigen entfernen ({n})",
   "remove.empty": "Keine Jobs entfernbar · ein laufender Job lässt sich nicht entfernen.",
   "remove.donePrefix": "Fertig · ",
   "remove.failedPrefix": "Fehlgeschlagen · ",
