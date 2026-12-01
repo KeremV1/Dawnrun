@@ -438,6 +438,8 @@ const de: Locale = {
   "th.runs": "LÄUFE",
   "th.status": "STATUS",
   "events.cap": "LETZTE EREIGNISSE",
+  "events.clear": "Leeren",
+  "events.clearTip": "Bisherige Ereignisse ausblenden (Job-Protokolle und Berichte bleiben). Ereignisse, die älter als eine Woche sind, werden von selbst ausgeblendet.",
   "btn.folder": "Warteschlangenordner",
   "btn.add": "＋ Neuer Job",
   "btn.files": "＋ Jobs hinzufügen",

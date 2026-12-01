@@ -437,6 +437,8 @@ export const en = {
   "th.runs": "RUNS",
   "th.status": "STATUS",
   "events.cap": "RECENT EVENTS",
+  "events.clear": "Clear",
+  "events.clearTip": "Hide the events so far (job logs and reports are kept). Events older than a week are hidden on their own.",
   "btn.folder": "Queue folder",
   "btn.add": "＋ New job",
   "btn.files": "＋ Add jobs",

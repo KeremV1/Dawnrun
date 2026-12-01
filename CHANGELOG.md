@@ -6,6 +6,24 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1]
+
+### Added
+
+- "Clear" in the recent events card. Events older than a week are hidden on their own; the list
+  keeps the last 100 (was 80). Job logs and run reports are not touched.
+
+### Changed
+
+- A new job starts with no agent chosen: you pick Codex, Claude or a team.
+- The default model and effort appear once in their lists, marked "default".
+- The team suggester line in Settings shows only after you change the suggester.
+- Claude models are named by family and version ("Opus 5.5"), not by context size.
+
+### Fixed
+
+- macOS: the dictate button types into the text box (the caret stays there while Dictation starts).
+
 ## [0.5.0]
 
 The first version delivered through the in-app update of 0.4.0.
@@ -85,7 +103,8 @@ Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
 - The window text is Turkish for now; an English interface is on the roadmap.
 - Installers are not code-signed yet.
 
-[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/KeremV1/Dawnrun/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KeremV1/Dawnrun/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KeremV1/Dawnrun/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KeremV1/Dawnrun/releases/tag/v0.3.0

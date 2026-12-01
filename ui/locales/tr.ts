@@ -438,6 +438,8 @@ const tr: Messages = {
   "th.runs": "DENEME",
   "th.status": "DURUM",
   "events.cap": "SON OLAYLAR",
+  "events.clear": "Temizle",
+  "events.clearTip": "Şimdiye kadarki olayları gizle (işlerin kayıtları ve raporları korunur). Bir haftadan eski olaylar kendiliğinden gizlenir.",
   "btn.folder": "Kuyruk klasörü",
   "btn.add": "＋ İş oluştur",
   "btn.files": "＋ İş ekle",

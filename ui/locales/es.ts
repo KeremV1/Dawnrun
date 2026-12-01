@@ -438,6 +438,8 @@ const es: Locale = {
   "th.runs": "EJEC.",
   "th.status": "ESTADO",
   "events.cap": "EVENTOS RECIENTES",
+  "events.clear": "Limpiar",
+  "events.clearTip": "Ocultar los eventos hasta ahora (los registros e informes de las tareas se conservan). Los eventos de hace más de una semana se ocultan solos.",
   "btn.folder": "Carpeta de la cola",
   "btn.add": "＋ Nueva tarea",
   "btn.files": "＋ Añadir tareas",

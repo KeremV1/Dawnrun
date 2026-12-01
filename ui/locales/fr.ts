@@ -438,6 +438,8 @@ const fr: Locale = {
   "th.runs": "EXÉC.",
   "th.status": "STATUT",
   "events.cap": "ÉVÉNEMENTS RÉCENTS",
+  "events.clear": "Effacer",
+  "events.clearTip": "Masquer les événements jusqu'ici (les journaux et rapports des tâches sont conservés). Les événements de plus d'une semaine sont masqués d'eux-mêmes.",
   "btn.folder": "Dossier de la file",
   "btn.add": "＋ Nouvelle tâche",
   "btn.files": "＋ Ajouter des tâches",

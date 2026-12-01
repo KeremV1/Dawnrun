@@ -438,6 +438,8 @@ const ptBR: Locale = {
   "th.runs": "EXEC.",
   "th.status": "STATUS",
   "events.cap": "EVENTOS RECENTES",
+  "events.clear": "Limpar",
+  "events.clearTip": "Ocultar os eventos até agora (os registros e relatórios das tarefas são mantidos). Eventos com mais de uma semana somem sozinhos.",
   "btn.folder": "Pasta da fila",
   "btn.add": "＋ Nova tarefa",
   "btn.files": "＋ Adicionar tarefas",

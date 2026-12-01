@@ -169,9 +169,35 @@ async fn refresh_quota(dir: String, claude: bool) -> Result<Quota, String> {
     .map_err(|e| e.to_string())
 }
 
-fn events(board: &Option<Value>, items: &[ItemView]) -> Vec<EventView> {
+/// Events shown in the window: the last week, and nothing from before "Clear" (`.data/events-cleared`).
+const EVENTS_DAYS: i64 = 7;
+fn events_cleared_file(qp: &QueuePaths) -> PathBuf {
+    qp.data.join("events-cleared")
+}
+fn events_cutoff(qp: &QueuePaths) -> chrono::DateTime<chrono::FixedOffset> {
+    let week = (chrono::Local::now() - chrono::Duration::days(EVENTS_DAYS)).fixed_offset();
+    std::fs::read_to_string(events_cleared_file(qp))
+        .ok()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map_or(week, |c| c.max(week))
+}
+
+/// "Clear" in the events card: later events only. The engine's file is left alone, so a running queue is fine.
+#[tauri::command]
+fn clear_events(dir: String) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    let qp = queue(&dir)?;
+    let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    std::fs::write(events_cleared_file(&qp), now).map_err(|e| e.to_string())
+}
+
+fn events(board: &Option<Value>, items: &[ItemView], cutoff: chrono::DateTime<chrono::FixedOffset>) -> Vec<EventView> {
     let Some(list) = board.as_ref().and_then(|b| b.get("events")).and_then(Value::as_array) else { return vec![] };
     list.iter()
+        // An event without a time (very old format) counts as old.
+        .filter(|e| e.get("at").and_then(Value::as_str).and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).is_some_and(|t| t > cutoff))
         .map(|e| {
             if let Some(s) = e.as_str() {
                 // Legacy line: "2026-11-28 15:06 · text" — the agent is guessed from the job title in the text.
@@ -259,7 +285,7 @@ fn snapshot(dir: String) -> Result<Snapshot, String> {
         demo: false,
         running,
         note,
-        events: events(&board, &items),
+        events: events(&board, &items, events_cutoff(&qp)),
         quota: Quota { codex: codex_quota(&qp), claude: claude_quota(&qp) },
         items,
     })
@@ -1233,7 +1259,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     builder
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }

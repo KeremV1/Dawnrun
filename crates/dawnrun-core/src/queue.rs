@@ -343,7 +343,7 @@ the working folder, read it first: it says what is done and what is left.\n\n";
 /// Efforts both agents take; another effort is dropped when a job moves to the other agent.
 const COMMON_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
-const BOARD_EVENTS: usize = 80;
+const BOARD_EVENTS: usize = 100;
 const HEARTBEAT: Duration = Duration::from_secs(10);
 const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 

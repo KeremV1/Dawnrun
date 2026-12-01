@@ -2327,6 +2327,9 @@ async function main() {
   ($('logo') as HTMLImageElement).src = logoUrl;
   const forced = await invoke<ThemeChoice | null>('forced_theme');
   applyTheme(forced ?? storedTheme());
+  $('events-clear').onclick = async () => {
+    try { await invoke('clear_events', { dir }); lastRowsKey = ''; await refresh(); } catch (e) { toast(String(e)); }
+  };
   $('win-min').onclick = () => win.minimize();
   $('win-max').onclick = () => win.toggleMaximize();
   $('win-close').onclick = () => win.close();
