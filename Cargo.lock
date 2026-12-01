@@ -853,7 +853,7 @@ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "dawnrun-app"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "dawnrun-core",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "dawnrun-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "cpal",

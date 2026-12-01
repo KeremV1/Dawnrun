@@ -217,6 +217,7 @@ const tr: Messages = {
   "report.timeline": "ZAMAN ÇİZELGESİ · üstüne gelince ayrıntı",
   "report.unreadable": "okunamadı: {err}",
   "dictate.btn": "🎤 Dikte",
+  "dictate.stopShort": "■ Durdur",
   "dictate.tipMac": "Sesle yaz: macOS Dikte başlar, konuşman imlecin olduğu yere yazılır. Kendi dikte kısayolun da çalışır (ör. Control'e iki kez bas). Dikte kapalıysa Sistem Ayarları › Klavye › Dikte bölümünden açılır.",
   "dictate.tipWin": "Sesle yaz: Windows sesle yazma açılır (Win+H). Konuşman imlecin olduğu yere yazılır.",
   "dictate.tipWhisper": "Sesle yazın: kaydetmek için basın, durdurmak için tekrar basın. Konuşma bu bilgisayarda çevrimdışı yazıya çevrilir ve imlecin olduğu yere yazılır.",

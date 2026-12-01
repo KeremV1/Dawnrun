@@ -1266,11 +1266,40 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
     // Keep the caret in the text box: a click would move focus to the button, and system dictation
     // (macOS especially) would then start with nothing to type into.
     b.onmousedown = (e) => e.preventDefault();
-    b.onclick = async () => {
+    const start = async () => {
       if (document.activeElement !== target) target.focus();
       // let WebKit settle the focused text field before the system starts listening
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      try { await invoke('dictate'); } catch (e) { toast(String(e)); }
+      try { await invoke('dictate'); return true; } catch (e) { toast(String(e)); return false; }
+    };
+    // Windows voice typing toggles with Win+H itself and stops on silence: one press starts or stops it.
+    if (!IS_MAC) { b.onclick = () => void start(); return b; }
+    // macOS: the button becomes "Stop" while Dictation listens. macOS ends Dictation, keeping what was said,
+    // when the text box loses focus, so Stop (or 15 s without new text) takes the focus away for a moment.
+    const QUIET_MS = 15_000;
+    let listening = false;
+    let quiet = 0;
+    const onText = () => { if (listening) { window.clearTimeout(quiet); quiet = window.setTimeout(stop, QUIET_MS); } };
+    const onBlur = () => { if (listening) reset(); };
+    const reset = () => {
+      listening = false; window.clearTimeout(quiet);
+      b.classList.remove('recording'); b.textContent = t('dictate.btn');
+      target.removeEventListener('input', onText); target.removeEventListener('compositionupdate', onText);
+      target.removeEventListener('blur', onBlur);
+    };
+    function stop() {
+      if (!listening) return;
+      reset();
+      target.blur();
+      window.setTimeout(() => target.focus(), 120);
+    }
+    b.onclick = async () => {
+      if (listening) { stop(); return; }
+      if (!(await start())) return;
+      listening = true; b.classList.add('recording'); b.textContent = t('dictate.stopShort');
+      target.addEventListener('input', onText); target.addEventListener('compositionupdate', onText);
+      target.addEventListener('blur', onBlur);
+      onText();
     };
     return b;
   }

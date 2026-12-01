@@ -216,6 +216,7 @@ export const en = {
   "report.timeline": "TIMELINE · hover for details",
   "report.unreadable": "could not be read: {err}",
   "dictate.btn": "🎤 Dictate",
+  "dictate.stopShort": "■ Stop",
   "dictate.tipMac": "Type by voice: macOS Dictation starts and types where the cursor is. Your Dictation shortcut works too (for example, press Control twice). If Dictation is off, turn it on in System Settings › Keyboard › Dictation.",
   "dictate.tipWin": "Type by voice: Windows voice typing opens (Win+H). What you say is typed where the cursor is.",
   "dictate.tipWhisper": "Type by voice: press to record, press again to stop. Speech is turned into text offline on this computer and typed where the cursor is.",
