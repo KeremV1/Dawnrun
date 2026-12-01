@@ -12,6 +12,7 @@ All notable changes to Dawnrun are listed here. The format follows
 
 - macOS: while Dictation listens, the dictate button reads "Stop" and ends it (what was said stays in
   the text box). Dictation also ends after 15 seconds without new text.
+- The dictate button shows no seconds counter while listening (Linux too); red "Stop" is enough.
 
 ## [0.5.1]
 

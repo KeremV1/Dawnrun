@@ -221,7 +221,6 @@ const fr: Locale = {
   "dictate.tipMac": "Saisie vocale : la dictée macOS démarre et écrit à l'emplacement du curseur. Votre raccourci de dictée fonctionne aussi (par exemple, appuyez deux fois sur Contrôle). Si la dictée est désactivée, activez-la dans Réglages Système › Clavier › Dictée.",
   "dictate.tipWin": "Saisie vocale : la saisie vocale de Windows s'ouvre (Win+H). Ce que vous dites est saisi à l'emplacement du curseur.",
   "dictate.tipWhisper": "Écrire à la voix : appuyez pour enregistrer, appuyez de nouveau pour arrêter. La parole est convertie en texte hors ligne sur cet ordinateur et saisie à l'emplacement du curseur.",
-  "dictate.stop": "■ Arrêter · {s} s",
   "dictate.transcribing": "Transcription…",
   "dictate.empty": "Aucune parole n'a été entendue.",
   "dictate.dlTitle": "Télécharger le modèle de dictée",

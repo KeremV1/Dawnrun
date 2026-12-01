@@ -1326,7 +1326,7 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
     const tick = () => {
       const sec = Math.floor((Date.now() - t0) / 1000);
       if (!b.isConnected) { invoke('dictation_cancel').catch(() => {}); idle(); return; }
-      b.textContent = t('dictate.stop', { s: String(sec) });
+      b.textContent = t('dictate.stopShort');
       if (sec >= DICTATION_MAX_SECONDS) void stop();
     };
     tick(); timer = window.setInterval(tick, 500);

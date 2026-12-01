@@ -221,7 +221,6 @@ const de: Locale = {
   "dictate.tipMac": "Per Sprache tippen: Die macOS-Diktierfunktion startet und schreibt an der Cursorposition. Dein Diktier-Kurzbefehl funktioniert auch (z. B. zweimal Control drücken). Ist Diktieren aus, aktiviere es unter Systemeinstellungen › Tastatur › Diktierfunktion.",
   "dictate.tipWin": "Per Sprache tippen: Die Windows-Spracheingabe öffnet sich (Win+H). Was du sagst, erscheint an der Cursorposition.",
   "dictate.tipWhisper": "Per Stimme tippen: zum Aufnehmen drücken, zum Beenden erneut drücken. Die Sprache wird offline auf diesem Computer in Text umgewandelt und dort eingefügt, wo der Cursor steht.",
-  "dictate.stop": "■ Stopp · {s} s",
   "dictate.transcribing": "Wird transkribiert …",
   "dictate.empty": "Es wurde keine Sprache erkannt.",
   "dictate.dlTitle": "Diktiermodell herunterladen",
