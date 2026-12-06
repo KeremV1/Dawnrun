@@ -17,14 +17,14 @@ use super::{no_window, now_iso, write_json_atomic, Exit, Launcher, Limits, LiveS
 const STATUS_EVERY: Duration = Duration::from_secs(2);
 const STOP_POLL: Duration = Duration::from_secs(2);
 
-enum Msg {
+pub(super) enum Msg {
     Line(String),
     Err(String),
     Eof,
 }
 
 /// Kill the child and everything it started. Windows: `taskkill /T /F`; unix: the child's process group.
-fn kill_tree(child: &mut Child) {
+pub(super) fn kill_tree(child: &mut Child) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
@@ -48,7 +48,7 @@ fn kill_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
-fn command(launcher: &Launcher, args: &[String]) -> Command {
+pub(super) fn command(launcher: &Launcher, args: &[String]) -> Command {
     let mut cmd = Command::new(&launcher.program);
     cmd.args(&launcher.pre_args).args(args);
     for (k, v) in &launcher.env {
@@ -141,7 +141,7 @@ pub fn statusline_text(input: &Value, limits: Option<&Limits>) -> String {
     parts.join(" · ")
 }
 
-fn spawn_readers(child: &mut Child) -> mpsc::Receiver<Msg> {
+pub(super) fn spawn_readers(child: &mut Child) -> mpsc::Receiver<Msg> {
     let (tx, rx) = mpsc::channel();
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
