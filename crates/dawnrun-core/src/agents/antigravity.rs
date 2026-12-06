@@ -175,6 +175,116 @@ pub fn read_usage(launcher: &Launcher) -> Option<Pools> {
     parse_usage(&v)
 }
 
+/// The plan name in agy's status line data (`plan_tier`, e.g. "Google AI Pro"). None when missing or empty.
+pub fn parse_plan(text: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}').trim()).ok()?;
+    v.get("plan_tier").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// How long [`read_plan`] waits for agy's status line.
+const PLAN_WAIT: Duration = Duration::from_secs(10);
+
+/// The user's Antigravity plan ("Free", "Google AI Pro", "Google AI Ultra"…), read for free.
+///
+/// agy names the plan nowhere in headless mode; its documented status line gets it (`plan_tier`). So agy is
+/// started unmodified in its interactive screen, hidden and given no input (no model turn, no quota), with a
+/// session-only `--settings` that adds a status line command writing the line's JSON to a file in a
+/// Dawnrun-owned folder; the plan is read from that file and agy is stopped. Windows gives agy a hidden console;
+/// macOS and Linux give it a pseudo terminal through `script`. None when it cannot be read.
+pub fn read_plan(launcher: &Launcher) -> Option<String> {
+    let dir = std::env::temp_dir().join("dawnrun-agy-plan");
+    std::fs::create_dir_all(&dir).ok()?;
+    let out = dir.join("statusline.json");
+    let _ = std::fs::remove_file(&out);
+    // relative to agy's working folder: no path to quote inside the command
+    let capture = if cfg!(windows) { "more > statusline.json" } else { "cat > statusline.json" };
+    let settings = json!({
+        "statusLine": {"type": "command", "command": capture},
+        "trustedWorkspaces": [dir.to_string_lossy()],
+    });
+    let settings_file = dir.join("settings.json");
+    std::fs::write(&settings_file, settings.to_string()).ok()?;
+    read_plan_in(launcher, &dir, &settings_file, &out)
+}
+
+#[cfg(windows)]
+fn read_plan_in(launcher: &Launcher, dir: &Path, settings_file: &Path, out: &Path) -> Option<String> {
+    // agy's screen needs a real console: PowerShell starts it in a hidden one, waits for the file, stops it.
+    const SCRIPT: &str = r#"$ErrorActionPreference='Stop'
+$out = $env:DAWNRUN_AGY_OUT
+$p = Start-Process -FilePath $env:DAWNRUN_AGY -ArgumentList (@($env:DAWNRUN_AGY_PRE -split "`n" | Where-Object { $_ }) + @('--settings', ('"' + $env:DAWNRUN_AGY_SETTINGS + '"'))) -WorkingDirectory $env:DAWNRUN_AGY_DIR -WindowStyle Hidden -PassThru
+try {
+  for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 250
+    if ((Test-Path $out) -and ((Get-Content $out -Raw -ErrorAction SilentlyContinue) -match '"plan_tier"')) { break }
+  }
+} finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }"#;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .env("DAWNRUN_AGY", &launcher.program)
+        .env("DAWNRUN_AGY_PRE", launcher.pre_args.join("\n"))
+        .env("DAWNRUN_AGY_DIR", dir)
+        .env("DAWNRUN_AGY_SETTINGS", settings_file)
+        .env("DAWNRUN_AGY_OUT", out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for (k, v) in &launcher.env {
+        cmd.env(k, v);
+    }
+    super::no_window(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + PLAN_WAIT + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(Some(_)) = child.try_wait() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    kill_tree(&mut child);
+    let _ = child.wait();
+    parse_plan(&std::fs::read_to_string(out).ok()?)
+}
+
+#[cfg(not(windows))]
+fn read_plan_in(launcher: &Launcher, dir: &Path, settings_file: &Path, out: &Path) -> Option<String> {
+    // `script` gives agy the terminal its screen needs (BSD and util-linux take different arguments)
+    let mut argv: Vec<String> = vec![launcher.program.to_string_lossy().into_owned()];
+    argv.extend(launcher.pre_args.iter().cloned());
+    argv.extend(["--settings".to_string(), settings_file.to_string_lossy().into_owned()]);
+    let mut cmd = std::process::Command::new("script");
+    if cfg!(target_os = "macos") {
+        cmd.args(["-q", "/dev/null"]).args(&argv);
+    } else {
+        let quoted: Vec<String> = argv.iter().map(|a| format!("'{}'", a.replace('\'', "'\\''"))).collect();
+        cmd.args(["-q", "-e", "-c", &quoted.join(" "), "/dev/null"]);
+    }
+    cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    for (k, v) in &launcher.env {
+        cmd.env(k, v);
+    }
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + PLAN_WAIT;
+    let mut plan = None;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(p) = std::fs::read_to_string(out).ok().and_then(|t| parse_plan(&t)) {
+            plan = Some(p);
+            break;
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            break;
+        }
+    }
+    kill_tree(&mut child);
+    let _ = child.wait();
+    plan.or_else(|| parse_plan(&std::fs::read_to_string(out).ok()?))
+}
+
 /// The models `agy models` lists, as `(slug, display name)`. None when it fails or lists nothing.
 pub fn list_models(launcher: &Launcher) -> Option<Vec<(String, String)>> {
     let (out, _, code) = capture(launcher, &["models"], HELPER_TIMEOUT)?;
@@ -655,6 +765,15 @@ fn run_inner(spec: &RunSpec, started: &mut bool) -> RunResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_comes_from_the_status_line_data() {
+        assert_eq!(parse_plan(r#"{"product":"antigravity","plan_tier":"Google AI Pro","agent_state":"idle"}"#).as_deref(), Some("Google AI Pro"));
+        assert_eq!(parse_plan("\u{feff}{\"plan_tier\": \" Free \"}\r\n").as_deref(), Some("Free"));
+        assert_eq!(parse_plan(r#"{"plan_tier":""}"#), None);
+        assert_eq!(parse_plan(r#"{"product":"antigravity"}"#), None);
+        assert_eq!(parse_plan("not json"), None);
+    }
 
     fn usage_json() -> Value {
         json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[

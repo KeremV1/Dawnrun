@@ -163,6 +163,25 @@ function thirdPoolLine(q: AgentQuota) {
   return box;
 }
 
+// ---------------------------------------------------------------- layout
+/** While the bottom bar fits on one line, the events card starts where its right-hand group (Stop … Start) starts:
+ *  `--ev-bar` is that group's width up to the bar's content edge. On two lines it is 0 and the events card lines up
+ *  with the Antigravity quota column instead (see `.main` in styles.css). */
+function watchBottomBar() {
+  const bar = document.querySelector<HTMLElement>('.bottombar');
+  if (!bar) return;
+  const update = () => {
+    const groups = bar.querySelectorAll<HTMLElement>(':scope > .group');
+    const right = groups[groups.length - 1];
+    const oneLine = groups.length > 1 && right.offsetTop === groups[0].offsetTop;
+    const pad = parseFloat(getComputedStyle(bar).paddingRight) || 0;
+    const w = oneLine ? bar.getBoundingClientRect().right - pad - right.getBoundingClientRect().left : 0;
+    document.documentElement.style.setProperty('--ev-bar', `${Math.max(0, Math.round(w))}px`);
+  };
+  new ResizeObserver(update).observe(bar);
+  update();
+}
+
 // ---------------------------------------------------------------- agent status (installed / signed in)
 interface AgentStatus {
   installed: boolean; path: string | null; source: 'custom' | 'path' | 'installer' | 'desktop' | 'editor' | 'none';
@@ -331,9 +350,8 @@ function planName(plan: string): string {
   if (plan === 'api') return t('agent.plan.api');
   return plan === 'free' ? t('agent.plan.free') : plan.charAt(0).toUpperCase() + plan.slice(1);
 }
-/** The agent's plan: what it reports, or for Antigravity (which does not report one) the plan picked in Settings. */
+/** The plan the agent reports (Antigravity's comes from its status line: "Google AI Pro"). */
 function agentPlan(a: Agent): string | null {
-  if (a === 'antigravity') return settings.agents.antigravity.plan || null;
   return agentStatus?.[a]?.plan ?? null;
 }
 /** "Pro plan", "Free plan", "API billing"; empty when the plan is unknown. */
@@ -1871,7 +1889,7 @@ function scheduleUpdateCheck() {
 }
 
 // ---------------------------------------------------------------- settings
-interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[]; plan: string }
+interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
 interface Settings {
   general: { parallel: number; keepAwake: boolean; autoUpdate: boolean };
   dictation: { model: 'base' | 'small' };
@@ -1880,7 +1898,7 @@ interface Settings {
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
   planner: { switchBelowLeft: number };
 }
-const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [], plan: '' });
+const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
 function defaultSettings(): Settings {
   return {
     general: { parallel: 1, keepAwake: true, autoUpdate: true },
@@ -2081,13 +2099,8 @@ function showSettings() {
         line.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]), statusWithInfo(ag, c.enabled), el('span', 'grow'),
           toggle(c.enabled, `${AGENT_NAME[ag]} · ${t('settings.agents.enabled')}`, (v) => { c.enabled = v; draw(); }));
         card.append(line);
-        const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), ag === 'antigravity' ? '' : planLabel(ag)].filter(Boolean).join(' · ') : '';
+        const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(ag)].filter(Boolean).join(' · ') : '';
         if (info) card.append(el('div', 'muted small', info));
-        // agy does not say which Google plan it runs on: the user picks it, so the quota card can show it
-        if (ag === 'antigravity') {
-          const plans: [string, string][] = [['', t('agent.plan.unset')], ['free', t('agent.plan.free')], ['Google AI Pro', 'Google AI Pro'], ['Google AI Ultra', 'Google AI Ultra']];
-          card.append(setLine(t('agent.plan.pick'), t('agent.plan.pickDesc'), choice(plans, c.plan ?? '', (v) => { c.plan = v; draw(); })));
-        }
         const shown = c.path || s?.path || '';
         card.append(pathRow(shown, t('common.change'), async () => {
           const f = await open({ multiple: false, directory: false, title: t('agent.path.pickTitle', { agent: AGENT_NAME[ag] }) });
@@ -2470,6 +2483,7 @@ async function main() {
   $('btn-codex').onclick = () => showStart('codex');
   $('btn-claude').onclick = () => showStart('claude');
   $('btn-antigravity').onclick = () => showStart('antigravity');
+  watchBottomBar();
   $('btn-parallel').onclick = showParallel;
   $('btn-stop-after').onclick = () => showStop(false);
   $('btn-stop-now').onclick = () => showStop(true);

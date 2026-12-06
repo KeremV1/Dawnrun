@@ -80,12 +80,16 @@ button { font: inherit; color: inherit; }
 
 /* cards */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.cards { display: grid; grid-template-columns: minmax(240px, 0.55fr) 2.45fr; gap: 14px; padding: 0 22px 14px; }
+/* One proportion at every window size. The progress card takes --p of the width; the quota columns are 1 : 1 : 1.3
+   (Antigravity carries a second pool); the events card below starts exactly where the Antigravity column starts.
+   --qpad is the quota card's side padding, --qgap the gap on each side of a column separator (1px). */
+.cards, .main { --p: clamp(200px, 18.3%, 400px); --qpad: 20px; --qgap: 16px; }
+.cards { display: grid; grid-template-columns: var(--p) 1fr; gap: 14px; padding: 0 22px 14px; }
 /* progress: ring and count side by side, what is running now on its own line below */
-.progress-card { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 16px 18px; min-width: 0; }
-.progress-top { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.progress-card { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 16px; min-width: 0; }
+.progress-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .now-text { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ring { position: relative; width: 84px; height: 84px; flex: none; }
+.ring { position: relative; width: 76px; height: 76px; flex: none; }
 .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-width: 9; }
 .ring-track { stroke: var(--track); }
@@ -94,12 +98,12 @@ button { font: inherit; color: inherit; }
 .progress-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .progress-text strong { font-size: 15px; font-weight: 600; }
 
-.quota-card { padding: 14px 20px 16px; }
+.quota-card { padding: 14px var(--qpad) 16px; }
 .quota-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .quota-tools { display: flex; align-items: baseline; gap: 10px; }
 .link-btn { border: 0; background: transparent; padding: 0 2px; color: var(--accent-text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .link-btn:disabled { color: var(--muted); }
-.quota-cols { display: grid; grid-template-columns: 1fr 1px 1fr 1px 1fr; gap: 16px; }
+.quota-cols { display: grid; grid-template-columns: 1fr 1px 1fr 1px 1.3fr; gap: var(--qgap); }
 .quota-sep { background: var(--line); }
 .quota-col { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 /* the same height in every column, so the bars below line up */
@@ -126,7 +130,16 @@ button { font: inherit; color: inherit; }
 .quota-empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 
 /* main: table + events */
-.main { display: grid; grid-template-columns: minmax(560px, 2.1fr) minmax(280px, 1fr); gap: 14px; padding: 0 22px 16px; min-height: 0; }
+/* events width: from the start of the Antigravity quota column (see .cards) to the right edge, or wider, from where
+   the bottom bar's Stop … Start group starts when that bar is on one line (--ev-bar, set by main.ts); the table
+   keeps at least 560px */
+.main {
+  --seps: calc(2 * (2 * var(--qgap) + 1px));
+  --qcol: calc((100% - var(--p) - 14px - 2 * var(--qpad) - var(--seps)) / 3.3);
+  display: grid;
+  grid-template-columns: 1fr max(calc(100% - var(--p) - 14px - 2 * var(--qcol) - var(--seps)), min(var(--ev-bar, 0px), 100% - 574px));
+  gap: 14px; padding: 0 22px 16px; min-height: 0;
+}
 .table-card, .events-card { display: flex; flex-direction: column; min-height: 0; }
 .row-grid { display: grid; grid-template-columns: 50px minmax(140px, 1.6fr) minmax(150px, 1.15fr) minmax(64px, 0.45fr) 52px minmax(140px, 1.2fr) 12px; align-items: center; gap: 0 12px; }
 .row-grid > * { min-width: 0; }
@@ -537,14 +550,11 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 .seg-btn.inactive { cursor: default; }
 /* narrow window (down to the 960 px minimum) */
 @media (max-width: 1180px) {
-  .cards { grid-template-columns: minmax(220px, 0.55fr) 2.45fr; }
-  .progress-card { gap: 10px; padding: 14px 16px; }
-  .progress-top { gap: 12px; }
-  .ring { width: 72px; height: 72px; }
+  .cards, .main { --qpad: 16px; }
+  .progress-card { gap: 10px; padding: 14px; }
+  .ring { width: 68px; height: 68px; }
   .qrow.mini { grid-template-columns: 62px 1fr 40px; }
-  .quota-card { padding: 14px 16px; }
   .qrow { grid-template-columns: 62px 1fr 40px; gap: 8px; }
-  .main { grid-template-columns: minmax(470px, 2.1fr) minmax(230px, 1fr); }
   .row-grid { grid-template-columns: 40px minmax(120px, 1.5fr) minmax(130px, 1.1fr) minmax(56px, 0.45fr) minmax(120px, 1.1fr) 10px; gap: 0 10px; }
   .row-grid > :nth-child(5) { display: none; }
   .row, .thead { padding-left: 14px; padding-right: 14px; }

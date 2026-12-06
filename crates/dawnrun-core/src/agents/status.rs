@@ -245,8 +245,16 @@ pub fn probe(agent: Agent, launcher: &Launcher) -> Probe {
                 (signed_in, plan, plan_ok)
             }
             Agent::Antigravity => {
-                let signed_in = run(launcher, &["usage", "--json"], USAGE_TIMEOUT).and_then(|o| antigravity_signed_in(&o));
-                (signed_in, None, signed_in.filter(|s| *s))
+                // the plan only shows in agy's status line, so it is read there, side by side with the usage read;
+                // never for a test's fake (a launcher with arguments)
+                let real = launcher.pre_args.is_empty();
+                let (signed_in, plan) = std::thread::scope(|s| {
+                    let plan = s.spawn(|| if real { super::antigravity::read_plan(launcher) } else { None });
+                    let signed_in = run(launcher, &["usage", "--json"], USAGE_TIMEOUT).and_then(|o| antigravity_signed_in(&o));
+                    (signed_in, plan.join().ok().flatten())
+                });
+                let plan = plan.filter(|_| signed_in != Some(false));
+                (signed_in, plan, signed_in.filter(|s| *s))
             }
         });
         let (signed_in, plan, plan_ok) = login.join().ok().unwrap_or((None, None, None));
@@ -407,7 +415,7 @@ mod tests {
     #[ignore]
     fn print_real_statuses() {
         let s = Settings::default();
-        for a in [Agent::Codex, Agent::Claude] {
+        for a in Agent::ALL {
             let st = agent_status(a, &s);
             println!("{}: installed={} signedIn={:?} plan={:?} planOk={:?}", a.name(), st.installed, st.signed_in, st.plan, st.plan_ok);
         }
