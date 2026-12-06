@@ -68,11 +68,17 @@ pub struct AgentSettings {
     pub fallback_order: Vec<String>,
     /// Full path of the agent program; empty = find it automatically.
     pub path: String,
+    /// The plan as the user names it, for agents that do not report theirs (Antigravity):
+    /// "" (not set) | "free" | "Google AI Pro" | "Google AI Ultra".
+    pub plan: String,
 }
+
+/// The plan names the user can pick for Antigravity.
+pub const AGY_PLANS: [&str; 3] = ["free", "Google AI Pro", "Google AI Ultra"];
 
 impl Default for AgentSettings {
     fn default() -> Self {
-        AgentSettings { enabled: true, min_left_5h: 10.0, stop_left_weekly: 5.0, when_low: "wait".into(), handover_when_left: 50.0, fallback_order: Vec::new(), path: String::new() }
+        AgentSettings { enabled: true, min_left_5h: 10.0, stop_left_weekly: 5.0, when_low: "wait".into(), handover_when_left: 50.0, fallback_order: Vec::new(), path: String::new(), plan: String::new() }
     }
 }
 
@@ -284,6 +290,9 @@ impl Settings {
             a.min_left_5h = clamp_f(a.min_left_5h, 0.0, 90.0, 10.0);
             a.stop_left_weekly = clamp_f(a.stop_left_weekly, 0.0, 50.0, 5.0);
             a.handover_when_left = clamp_f(a.handover_when_left, 0.0, 100.0, 50.0);
+            if !a.plan.is_empty() && !AGY_PLANS.contains(&a.plan.as_str()) {
+                a.plan.clear();
+            }
             if !["wait", "handover"].contains(&a.when_low.as_str()) {
                 a.when_low = "wait".into();
             }
@@ -557,6 +566,10 @@ mod tests {
         let s = Settings::load(&qp);
         assert!(!s.agents.antigravity.enabled);
         assert_eq!(s.agents.antigravity.fallback_order, ["claude", "codex"]);
+        std::fs::write(&qp.settings, r#"{"agents": {"antigravity": {"plan": "Google AI Pro"}, "codex": {"plan": "bogus"}}}"#).unwrap();
+        let s = Settings::load(&qp);
+        assert_eq!(s.agents.antigravity.plan, "Google AI Pro");
+        assert_eq!(s.agents.codex.plan, "");
         assert!(s.agents.codex.enabled);
     }
 

@@ -32,7 +32,7 @@ interface AddResult { added: string[]; skipped: string[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const AGENT_NAME: Record<Agent, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' };
-const AGENTS: Agent[] = ['codex', 'claude', 'antigravity'];
+const AGENTS: Agent[] = ['claude', 'codex', 'antigravity'];
 /** "↪ Codex'ten devralındı" for a job handed over from another agent, else ''. */
 function handedText(from: string | null | undefined): string {
   if (from !== 'codex' && from !== 'claude' && from !== 'antigravity') return '';
@@ -130,29 +130,37 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
   host.classList.toggle('inactive', !isOn(agent));
   host.title = isOn(agent) ? '' : OFF(agent);
   head.insertBefore(statusWithInfo(agent), head.querySelector('.badge'));
-  const s = agentStatus?.[agent];
-  if (s?.plan) head.insertBefore(el('span', 'plan-tag', planName(s.plan)), head.querySelector('.badge'));
+  const plan = agentPlan(agent);
+  if (plan && agentStatus?.[agent]?.installed) head.insertBefore(el('span', 'plan-tag', planName(plan)), head.querySelector('.badge'));
   const st = agentState(agent);
   // An agent that can't run has no quota to show; the (i) next to its status says what to do.
   if (!snap?.demo && (st === 'missing' || st === 'signedOut' || st === 'noPlan')) return;
   if (!q) { host.append(el('div', 'quota-empty', t('quota.notRead'))); return; }
   // One long window only (some plans): it is also stored as the weekly one, so show it once.
   const singleLong = (q.fiveHourMins ?? 0) >= 1440;
-  if (agent === 'antigravity') host.append(el('div', 'muted small', t('quota.group.gemini')));
   if (!singleLong) host.append(quotaRow(windowLabel(q.fiveHourMins, 'quota.fiveHour'), q.fiveHour, false));
   if (q.weekly.left !== null || !q.fiveHourMins) host.append(quotaRow(windowLabel(q.weeklyMins, 'quota.weekly'), q.weekly, true));
   if (third) host.append(thirdPoolLine(third));
 }
-/** Antigravity's separate "Claude & GPT models" pool: one small muted line; it only stands out when that pool runs low. */
+/** Antigravity's separate "Claude & GPT models" pool: a small caption and two thin bars; the caption only stands
+ *  out when that pool runs low. */
 function thirdPoolLine(q: AgentQuota) {
   const left = (w: QuotaWindow) => (w.left === null ? null : Math.max(0, Math.min(100, Math.round(w.left))));
-  const five = left(q.fiveHour), week = left(q.weekly);
-  const show = (v: number | null) => (v === null ? '—' : pctText(v));
-  const lowest = Math.min(five ?? 100, week ?? 100);
-  const line = el('div', `qthird${lowest <= 10 ? ' bad' : lowest <= 25 ? ' low' : ''}`,
-    t('quota.third', { group: t('quota.group.third'), weekly: show(week), five: show(five) }));
-  line.title = t('quota.thirdTip');
-  return line;
+  const lowest = Math.min(left(q.fiveHour) ?? 100, left(q.weekly) ?? 100);
+  const box = el('div', `qthird${lowest <= 10 ? ' bad' : lowest <= 25 ? ' low' : ''}`);
+  box.title = t('quota.thirdTip');
+  box.append(el('span', 'cap-small', t('quota.group.third')));
+  const mini = (label: string, w: QuotaWindow, long: boolean) => {
+    const row = quotaRow(label, w, long);
+    row.classList.add('mini');
+    row.querySelector('.sub')?.remove();
+    // the reset time stays in the tooltip
+    const d = toDate(w.resets);
+    if (d) row.title = long ? t('quota.resetAt', { when: dayTime(d) }) : t('quota.resetAtIn', { when: hhmm(d), rel: until(d) });
+    return row;
+  };
+  box.append(mini(windowLabel(q.fiveHourMins, 'quota.fiveHour'), q.fiveHour, false), mini(windowLabel(q.weeklyMins, 'quota.weekly'), q.weekly, true));
+  return box;
 }
 
 // ---------------------------------------------------------------- agent status (installed / signed in)
@@ -323,10 +331,16 @@ function planName(plan: string): string {
   if (plan === 'api') return t('agent.plan.api');
   return plan === 'free' ? t('agent.plan.free') : plan.charAt(0).toUpperCase() + plan.slice(1);
 }
+/** The agent's plan: what it reports, or for Antigravity (which does not report one) the plan picked in Settings. */
+function agentPlan(a: Agent): string | null {
+  if (a === 'antigravity') return settings.agents.antigravity.plan || null;
+  return agentStatus?.[a]?.plan ?? null;
+}
 /** "Pro plan", "Free plan", "API billing"; empty when the plan is unknown. */
-function planLabel(s: AgentStatus): string {
-  if (!s.plan) return '';
-  return s.plan === 'api' ? t('agent.plan.api') : t('agent.planLine', { plan: planName(s.plan) });
+function planLabel(a: Agent): string {
+  const plan = agentPlan(a);
+  if (!plan) return '';
+  return plan === 'api' ? t('agent.plan.api') : t('agent.planLine', { plan: planName(plan) });
 }
 function sourceLabel(s: AgentStatus): string {
   switch (s.source) {
@@ -764,7 +778,7 @@ function modelEfforts(agent: Agent, model: string | null): string[] {
   return (list.find((m) => m.id === model) ?? defaultModel(agent))?.efforts ?? [];
 }
 
-/** Agent switch (Codex · Claude · Antigravity). An agent switched off in Ayarlar is shown, disabled. */
+/** Agent switch (Claude · Codex · Antigravity). An agent switched off in Ayarlar is shown, disabled. */
 function agentSeg(cur: Agent, pick: (a: Agent) => void) {
   const seg = el('div', 'seg');
   for (const a of AGENTS) {
@@ -1857,7 +1871,7 @@ function scheduleUpdateCheck() {
 }
 
 // ---------------------------------------------------------------- settings
-interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[] }
+interface AgentSettings { enabled: boolean; path: string; minLeft5h: number; stopLeftWeekly: number; whenLow: 'wait' | 'handover'; handoverWhenLeft: number; fallbackOrder: Agent[]; plan: string }
 interface Settings {
   general: { parallel: number; keepAwake: boolean; autoUpdate: boolean };
   dictation: { model: 'base' | 'small' };
@@ -1866,7 +1880,7 @@ interface Settings {
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
   planner: { switchBelowLeft: number };
 }
-const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
+const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [], plan: '' });
 function defaultSettings(): Settings {
   return {
     general: { parallel: 1, keepAwake: true, autoUpdate: true },
@@ -2067,8 +2081,13 @@ function showSettings() {
         line.append(el('i', `dot ${ag}`), el('strong', 'acard-name', AGENT_NAME[ag]), statusWithInfo(ag, c.enabled), el('span', 'grow'),
           toggle(c.enabled, `${AGENT_NAME[ag]} · ${t('settings.agents.enabled')}`, (v) => { c.enabled = v; draw(); }));
         card.append(line);
-        const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(s)].filter(Boolean).join(' · ') : '';
+        const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), ag === 'antigravity' ? '' : planLabel(ag)].filter(Boolean).join(' · ') : '';
         if (info) card.append(el('div', 'muted small', info));
+        // agy does not say which Google plan it runs on: the user picks it, so the quota card can show it
+        if (ag === 'antigravity') {
+          const plans: [string, string][] = [['', t('agent.plan.unset')], ['free', t('agent.plan.free')], ['Google AI Pro', 'Google AI Pro'], ['Google AI Ultra', 'Google AI Ultra']];
+          card.append(setLine(t('agent.plan.pick'), t('agent.plan.pickDesc'), choice(plans, c.plan ?? '', (v) => { c.plan = v; draw(); })));
+        }
         const shown = c.path || s?.path || '';
         card.append(pathRow(shown, t('common.change'), async () => {
           const f = await open({ multiple: false, directory: false, title: t('agent.path.pickTitle', { agent: AGENT_NAME[ag] }) });

@@ -3,7 +3,7 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    // `dawnrun-app --run-queue --dir <queue> [--parallel N] [--agent codex|claude] [--ids a,b]`
+    // `dawnrun-app --run-queue --dir <queue> [--parallel N] [--agent claude|codex|antigravity] [--ids a,b]`
     // runs the queue engine without a window; the app starts itself this way so the queue
     // keeps going after the window is closed.
     let args: Vec<String> = std::env::args().skip(1).collect();

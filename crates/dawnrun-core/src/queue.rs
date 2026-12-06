@@ -40,7 +40,7 @@ pub enum Agent {
 
 impl Agent {
     /// Every agent, in the order the window shows them and handover tries them.
-    pub const ALL: [Agent; 3] = [Agent::Codex, Agent::Claude, Agent::Antigravity];
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
 
     pub fn name(self) -> &'static str {
         match self {
