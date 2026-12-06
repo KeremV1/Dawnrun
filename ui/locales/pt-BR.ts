@@ -405,8 +405,6 @@ const ptBR: Locale = {
   "progress.count.one": "{done} / {total} tarefa",
   "progress.count.other": "{done} / {total} tarefas",
   "progress.now": "Agora: {titles}",
-  "progress.allDone": "Todas as tarefas da fila foram concluídas",
-  "progress.notStarted": "Ainda não iniciada",
   "quota.updated": "atualizada {when}",
   "quota.autoTip": "As cotas são lidas automaticamente a cada minuto",
   "parallel.tipRunning": "A fila já está em execução",

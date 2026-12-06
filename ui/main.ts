@@ -164,9 +164,10 @@ function thirdPoolLine(q: AgentQuota) {
 }
 
 // ---------------------------------------------------------------- layout
-/** While the bottom bar fits on one line, the events card starts where its right-hand group (Stop … Start) starts:
- *  `--ev-bar` is that group's width up to the bar's content edge. On two lines it is 0 and the events card lines up
- *  with the Antigravity quota column instead (see `.main` in styles.css). */
+/** While the bottom bar fits on one line and the job table keeps at least TABLE_MIN, the events card starts where the
+ *  bar's right-hand group (Stop … Start) starts: `--ev-bar` is that group's width up to the bar's content edge.
+ *  Otherwise it is 0 and the events card lines up with the Antigravity quota column (see `.main` in styles.css). */
+const TABLE_MIN = 700;
 function watchBottomBar() {
   const bar = document.querySelector<HTMLElement>('.bottombar');
   if (!bar) return;
@@ -175,7 +176,13 @@ function watchBottomBar() {
     const right = groups[groups.length - 1];
     const oneLine = groups.length > 1 && right.offsetTop === groups[0].offsetTop;
     const pad = parseFloat(getComputedStyle(bar).paddingRight) || 0;
-    const w = oneLine ? bar.getBoundingClientRect().right - pad - right.getBoundingClientRect().left : 0;
+    let w = oneLine ? bar.getBoundingClientRect().right - pad - right.getBoundingClientRect().left : 0;
+    const main = document.querySelector<HTMLElement>('.main');
+    if (main) {
+      const cs = getComputedStyle(main);
+      const inner = main.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      if (inner - w - (parseFloat(cs.columnGap) || 0) < TABLE_MIN) w = 0;
+    }
     document.documentElement.style.setProperty('--ev-bar', `${Math.max(0, Math.round(w))}px`);
   };
   new ResizeObserver(update).observe(bar);
@@ -2351,7 +2358,8 @@ function render(s: Snapshot) {
   $('ring-fill').style.strokeDasharray = `${(circ * pct) / 100} ${circ}`;
   $('ring-fill').style.opacity = pct ? '1' : '0';   // a round cap would draw a dot at 0%
   const running = s.items.filter((i) => i.state === 'running');
-  $('now-text').textContent = running.length ? t('progress.now', { titles: running.map((r) => r.title).join(' · ') }) : total && done === total ? t('progress.allDone') : t('progress.notStarted');
+  // only while something runs: the ring and the count say the rest
+  $('now-text').textContent = running.length ? t('progress.now', { titles: running.map((r) => r.title).join(' · ') }) : '';
 
   const count = (a: Agent) => waiting.filter((i) => i.agentEffective === a).length;
   renderQuota($('quota-codex'), 'codex', s.quota.codex, count('codex'));

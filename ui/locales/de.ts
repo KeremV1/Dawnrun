@@ -405,8 +405,6 @@ const de: Locale = {
   "progress.count.one": "{done} / {total} Job",
   "progress.count.other": "{done} / {total} Jobs",
   "progress.now": "Jetzt: {titles}",
-  "progress.allDone": "Alle Jobs in der Warteschlange sind fertig",
-  "progress.notStarted": "Noch nicht gestartet",
   "quota.updated": "aktualisiert {when}",
   "quota.autoTip": "Kontingente werden automatisch jede Minute gelesen",
   "parallel.tipRunning": "Die Warteschlange läuft bereits",

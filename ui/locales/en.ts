@@ -404,8 +404,6 @@ export const en = {
   "progress.count.one": "{done} / {total} job",
   "progress.count.other": "{done} / {total} jobs",
   "progress.now": "Now: {titles}",
-  "progress.allDone": "All jobs in the queue are done",
-  "progress.notStarted": "Not started yet",
   "quota.updated": "updated {when}",
   "quota.autoTip": "Quotas are read automatically every minute",
   "parallel.tipRunning": "The queue is already running",

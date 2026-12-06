@@ -405,8 +405,6 @@ const es: Locale = {
   "progress.count.one": "{done} / {total} tarea",
   "progress.count.other": "{done} / {total} tareas",
   "progress.now": "Ahora: {titles}",
-  "progress.allDone": "Todas las tareas de la cola están hechas",
-  "progress.notStarted": "Aún no iniciada",
   "quota.updated": "actualizado {when}",
   "quota.autoTip": "Las cuotas se leen automáticamente cada minuto",
   "parallel.tipRunning": "La cola ya está en marcha",

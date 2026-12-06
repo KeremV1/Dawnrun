@@ -447,8 +447,6 @@ const ru: Locale = {
   "progress.count.many": "{done} / {total} задач",
   "progress.count.other": "{done} / {total} задачи",
   "progress.now": "Сейчас: {titles}",
-  "progress.allDone": "Все задачи в очереди выполнены",
-  "progress.notStarted": "Ещё не запущено",
   "quota.updated": "обновлено {when}",
   "quota.autoTip": "Квоты считываются автоматически раз в минуту",
   "parallel.tipRunning": "Очередь уже запущена",

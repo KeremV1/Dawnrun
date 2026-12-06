@@ -86,10 +86,12 @@ button { font: inherit; color: inherit; }
 .cards, .main { --p: clamp(200px, 18.3%, 400px); --qpad: 20px; --qgap: 16px; }
 .cards { display: grid; grid-template-columns: var(--p) 1fr; gap: 14px; padding: 0 22px 14px; }
 /* progress: ring and count side by side, what is running now on its own line below */
+/* the ring is the card's main element: it grows with the window (about 85px at 1366, 120px at 1920) */
 .progress-card { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 16px; min-width: 0; }
-.progress-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.now-text { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ring { position: relative; width: 76px; height: 76px; flex: none; }
+.progress-top { display: flex; align-items: center; justify-content: center; gap: clamp(12px, 1.2vw, 22px); min-width: 0; }
+.now-text { font-size: 12px; line-height: 1.35; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.now-text:empty { display: none; }
+.ring { position: relative; width: clamp(76px, 6.3vw, 132px); height: clamp(76px, 6.3vw, 132px); flex: none; }
 .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-width: 9; }
 .ring-track { stroke: var(--track); }
@@ -97,6 +99,7 @@ button { font: inherit; color: inherit; }
 .ring-pct { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 700; }
 .progress-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .progress-text strong { font-size: 15px; font-weight: 600; }
+@media (min-width: 1600px) { .progress-text strong { font-size: 22px; font-weight: 700; } }
 
 .quota-card { padding: 14px var(--qpad) 16px; }
 .quota-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
@@ -131,13 +134,13 @@ button { font: inherit; color: inherit; }
 
 /* main: table + events */
 /* events width: from the start of the Antigravity quota column (see .cards) to the right edge, or wider, from where
-   the bottom bar's Stop … Start group starts when that bar is on one line (--ev-bar, set by main.ts); the table
-   keeps at least 560px */
+   the bottom bar's Stop … Start group starts when that bar is on one line and the table keeps 700px (--ev-bar,
+   set by main.ts) */
 .main {
   --seps: calc(2 * (2 * var(--qgap) + 1px));
   --qcol: calc((100% - var(--p) - 14px - 2 * var(--qpad) - var(--seps)) / 3.3);
   display: grid;
-  grid-template-columns: 1fr max(calc(100% - var(--p) - 14px - 2 * var(--qcol) - var(--seps)), min(var(--ev-bar, 0px), 100% - 574px));
+  grid-template-columns: 1fr max(calc(100% - var(--p) - 14px - 2 * var(--qcol) - var(--seps)), var(--ev-bar, 0px));
   gap: 14px; padding: 0 22px 16px; min-height: 0;
 }
 .table-card, .events-card { display: flex; flex-direction: column; min-height: 0; }
@@ -183,8 +186,9 @@ button { font: inherit; color: inherit; }
 .empty { padding: 36px 20px; text-align: center; color: var(--muted); line-height: 1.7; }
 .empty strong { color: var(--soft); }
 
-.events-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); }
-.legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.events-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); }
+.events-head .cap { white-space: nowrap; }
+.legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .legend .dot:not(:first-of-type) { margin-left: 8px; }
 .events { overflow-y: auto; padding: 12px 14px 12px 18px; flex: 1; }
 .ev { display: grid; grid-template-columns: 14px 42px 1fr; gap: 0 4px; position: relative; }
@@ -291,7 +295,9 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 .toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 60; background: var(--surface); border: 1px solid var(--line-strong); padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow); max-width: 70vw; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+/* scrollbars stay out of sight until the pointer is over the list they scroll */
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+:hover::-webkit-scrollbar-thumb { background-color: var(--line-strong); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* attachments */
@@ -552,7 +558,6 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 @media (max-width: 1180px) {
   .cards, .main { --qpad: 16px; }
   .progress-card { gap: 10px; padding: 14px; }
-  .ring { width: 68px; height: 68px; }
   .qrow.mini { grid-template-columns: 62px 1fr 40px; }
   .qrow { grid-template-columns: 62px 1fr 40px; gap: 8px; }
   .row-grid { grid-template-columns: 40px minmax(120px, 1.5fr) minmax(130px, 1.1fr) minmax(56px, 0.45fr) minmax(120px, 1.1fr) 10px; gap: 0 10px; }

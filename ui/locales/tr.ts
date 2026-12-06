@@ -405,8 +405,6 @@ const tr: Messages = {
   "progress.count.one": "{done} / {total} iş",
   "progress.count.other": "{done} / {total} iş",
   "progress.now": "Şimdi: {titles}",
-  "progress.allDone": "Sıradaki tüm işler bitti",
-  "progress.notStarted": "Henüz başlamadı",
   "quota.updated": "güncellendi {when}",
   "quota.autoTip": "Kotalar her dakika kendiliğinden okunur",
   "parallel.tipRunning": "Sıra zaten çalışıyor",

@@ -405,8 +405,6 @@ const fr: Locale = {
   "progress.count.one": "{done} / {total} tâche",
   "progress.count.other": "{done} / {total} tâches",
   "progress.now": "En ce moment : {titles}",
-  "progress.allDone": "Toutes les tâches de la file sont terminées",
-  "progress.notStarted": "Pas encore démarré",
   "quota.updated": "mis à jour {when}",
   "quota.autoTip": "Les quotas sont lus automatiquement chaque minute",
   "parallel.tipRunning": "La file est déjà en cours",
