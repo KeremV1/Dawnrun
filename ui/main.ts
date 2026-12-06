@@ -464,11 +464,8 @@ function renderRows(items: Item[]) {
   lastRowsKey = key;
   const host = $('rows');
   host.replaceChildren();
-  if (!items.length) {
-    const e = el('div', 'empty');
-    e.append(el('strong', '', t('rows.empty.title')), document.createElement('br'), t('rows.empty.hint'), document.createElement('br'), t('rows.empty.hint2'));
-    host.append(e); return;
-  }
+  // An empty queue shows nothing; the first-run guide (0.7) will bring back the rows.empty.* hints for new users.
+  if (!items.length) return;
   items.forEach((it, i) => {
     const row = el('div', `row row-grid${it.state === 'running' ? ' current' : ''}${it.state === 'waiting' ? '' : ' locked'}`);
     row.dataset.id = it.id;

@@ -80,8 +80,7 @@ button { font: inherit; color: inherit; }
 
 /* cards */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-/* One proportion at every window size. The progress card takes --p of the width; the quota columns are 1 : 1 : 1.3
-   (Antigravity carries a second pool); the events card below starts exactly where the Antigravity column starts.
+/* One proportion at every window size. The progress card takes --p of the width; the three quota columns are equal; the events card below starts exactly where the Antigravity column starts.
    --qpad is the quota card's side padding, --qgap the gap on each side of a column separator (1px). */
 .cards, .main { --p: clamp(200px, 18.3%, 400px); --qpad: 20px; --qgap: 16px; }
 .cards { display: grid; grid-template-columns: var(--p) 1fr; gap: 14px; padding: 0 22px 14px; }
@@ -106,7 +105,7 @@ button { font: inherit; color: inherit; }
 .quota-tools { display: flex; align-items: baseline; gap: 10px; }
 .link-btn { border: 0; background: transparent; padding: 0 2px; color: var(--accent-text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .link-btn:disabled { color: var(--muted); }
-.quota-cols { display: grid; grid-template-columns: 1fr 1px 1fr 1px 1.3fr; gap: var(--qgap); }
+.quota-cols { display: grid; grid-template-columns: 1fr 1px 1fr 1px 1fr; gap: var(--qgap); }
 .quota-sep { background: var(--line); }
 .quota-col { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 /* the same height in every column, so the bars below line up */
@@ -138,7 +137,7 @@ button { font: inherit; color: inherit; }
    set by main.ts) */
 .main {
   --seps: calc(2 * (2 * var(--qgap) + 1px));
-  --qcol: calc((100% - var(--p) - 14px - 2 * var(--qpad) - var(--seps)) / 3.3);
+  --qcol: calc((100% - var(--p) - 14px - 2 * var(--qpad) - var(--seps)) / 3);
   display: grid;
   grid-template-columns: 1fr max(calc(100% - var(--p) - 14px - 2 * var(--qcol) - var(--seps)), var(--ev-bar, 0px));
   gap: 14px; padding: 0 22px 16px; min-height: 0;
