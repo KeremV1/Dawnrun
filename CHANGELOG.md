@@ -6,6 +6,11 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Team role rows: the chosen agent shows its name and the other two their colour dot, so all three
+  agents fit (the Antigravity button was cut off).
+
 ## [0.6.0]
 
 ### Added

@@ -54,6 +54,7 @@ pub fn snapshot(dir: &str) -> Snapshot {
             team: Some(Team { roles: vec![
                 Role { name: p("Arayüz", "Interface"), agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) },
                 Role { name: p("Testler", "Tests"), agent: "codex".into(), model: Some("gpt-6-luna".into()), effort: None },
+                Role { name: p("Görseller", "Images"), agent: "antigravity".into(), model: Some("gemini-4-neon".into()), effort: Some("high".into()) },
             ] }),
             ..item("d4f6b8c0", &p("Hesap makinesi uygulaması", "Calculator app"), "codex", None, None, State::Waiting, 0) }, None),
         (Item { handed_from: Some("codex".into()), ..item("e5a7c9d1", &p("README'yi İngilizceye çevir", "Translate the README to English"), "claude", Some("haiku"), Some("low"), State::Waiting, 0) }, None),
@@ -241,6 +242,6 @@ pub fn agent_statuses() -> crate::AgentStatuses {
     crate::AgentStatuses {
         codex: ok("~/.vscode/extensions/openai.chatgpt/bin/codex", "editor", Some("VS Code"), "0.130.0", "plus"),
         claude: ok("~/.local/bin/claude", "path", None, "2.1.332", "max"),
-        antigravity: AgentStatus { plan: None, ..ok("~/AppData/Local/agy/bin/agy.exe", "installer", None, "1.5.25", "") },
+        antigravity: ok("~/AppData/Local/agy/bin/agy.exe", "installer", None, "1.5.25", "Google AI Pro"),
     }
 }

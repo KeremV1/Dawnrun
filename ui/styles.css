@@ -324,6 +324,9 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
 .drawer .seg .seg-btn { border: 0; border-radius: 0; padding: 5px 9px; font-size: 12px; background: var(--surface); color: var(--soft); gap: 5px; }
 .drawer .seg .seg-btn .dot { width: 6px; height: 6px; }
+/* team role rows: the chosen agent with its name, the others as a dot */
+.seg.compact .seg-btn:not(.on) .seg-name { display: none; }
+.drawer .seg.compact .seg-btn:not(.on) { padding: 5px 8px; }
 .drawer .seg .seg-btn.codex.on { background: var(--codex-soft); color: var(--codex); }
 .drawer .seg .seg-btn.claude.on { background: var(--claude-soft); color: var(--claude); }
 .drawer .seg .seg-btn.antigravity.on { background: var(--agy-soft); color: var(--agy); }

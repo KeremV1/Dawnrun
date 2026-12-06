@@ -800,12 +800,14 @@ function modelEfforts(agent: Agent, model: string | null): string[] {
   return (list.find((m) => m.id === model) ?? defaultModel(agent))?.efforts ?? [];
 }
 
-/** Agent switch (Claude · Codex · Antigravity). An agent switched off in Ayarlar is shown, disabled. */
-function agentSeg(cur: Agent, pick: (a: Agent) => void) {
-  const seg = el('div', 'seg');
+/** Agent switch (Claude · Codex · Antigravity). An agent switched off in Ayarlar is shown, disabled.
+ *  `compact` (team role rows): only the chosen agent shows its name, the others their dot (name on hover). */
+function agentSeg(cur: Agent, pick: (a: Agent) => void, compact = false) {
+  const seg = el('div', `seg${compact ? ' compact' : ''}`);
   for (const a of AGENTS) {
     const b = el('button', `seg-btn ${a}${cur === a ? ' on' : ''}${isOn(a) ? '' : ' inactive'}`);
-    b.append(el('i', `dot ${a}`), el('span', '', AGENT_NAME[a]));
+    b.append(el('i', `dot ${a}`), el('span', 'seg-name', AGENT_NAME[a]));
+    if (compact) b.title = AGENT_NAME[a];
     if (!isOn(a) && cur !== a) { b.disabled = true; b.title = OFF(a); } else b.onclick = () => { if (cur !== a) pick(a); };
     seg.append(b);
   }
@@ -867,7 +869,7 @@ function editRow(x: Pick3 & { name?: string }, label: string, remove: (() => voi
     name.onchange = () => { const v = name.value.trim(); if (v) x.name = v; else name.value = x.name ?? ''; };
     row.append(name);
   } else row.append(leadName(label));
-  const agents = agentSeg(x.agent, (a) => { x.agent = a; x.model = null; if (x.effort && !modelEfforts(a, null).includes(x.effort)) x.effort = null; changed(); });
+  const agents = agentSeg(x.agent, (a) => { x.agent = a; x.model = null; if (x.effort && !modelEfforts(a, null).includes(x.effort)) x.effort = null; changed(); }, true);
   const model = modelSelect(x.agent, x.model, (m) => { x.model = m; if (x.effort && !modelEfforts(x.agent, x.model).includes(x.effort)) x.effort = null; changed(); });
   const effort = effortSelect(modelEfforts(x.agent, x.model), x.effort, (e) => { x.effort = e; if (changed !== reopenDrawer) changed(); }, x.agent);
   row.append(agents, model, effort);
@@ -1031,7 +1033,7 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
     name.title = t('team.roleNameTip');
     name.onchange = () => { const v = name.value.trim(); if (v && v !== r.name) { roles[i] = { ...r, name: v }; void save(roles); } else name.value = r.name; };
     name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
-    const agents = agentSeg(r.agent, (a) => { roles[i] = { ...r, agent: a, model: null, effort: null }; void save(roles); });
+    const agents = agentSeg(r.agent, (a) => { roles[i] = { ...r, agent: a, model: null, effort: null }; void save(roles); }, true);
     const list2 = models?.[r.agent] ?? [];
     const model = modelSelect(r.agent, r.model, (m) => {
       const info = list2.find((x) => x.id === m);
