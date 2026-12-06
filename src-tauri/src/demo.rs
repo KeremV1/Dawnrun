@@ -43,10 +43,12 @@ pub fn snapshot(dir: &str) -> Snapshot {
                 Role { name: p("Görseller", "Visuals"), agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: Some("high".into()) },
                 Role { name: p("Arayüz", "Interface"), agent: "claude".into(), model: Some("sonnet".into()), effort: None },
                 Role { name: p("Denetim", "Review"), agent: "codex".into(), model: Some("gpt-6.1-terra".into()), effort: None },
+                Role { name: p("Araştırma", "Research"), agent: "antigravity".into(), model: Some("gemini-4-neon".into()), effort: Some("high".into()) },
             ] }),
             ..item("a1c3e5f7", &p("Giriş sayfasını yeniden tasarla, mobil görünümü düzelt ve tüm bileşenleri yeni tasarım sistemine taşı", "Redesign the landing page, fix the mobile layout and move every component to the new design system"), "claude", Some("opus"), Some("high"), State::Running, 1) }, Some(p("↳ Görseller (Codex) başladı: ürün fotoğrafları", "↳ Visuals (Codex) started: product photos"))),
         (item("b2d4f6a8", &p("API testlerini tamamla", "Finish the API tests"), "codex", Some("gpt-6.2-sol"), Some("high"), State::Running, 1), Some(p("$ npm test -- api --runInBand --coverage --reporter=verbose (412 test, 3 dosya kaldı)", "$ npm test -- api --runInBand --coverage --reporter=verbose (412 tests, 3 files left)"))),
         (item("c3e5a7b9", &p("Logoyu uygulama simgesi yap", "Turn the logo into the app icon"), "claude", Some("sonnet"), Some("medium"), State::Running, 2), Some("✎ src-tauri/icons/icon.ico".to_string())),
+        (item("a9c1e3f5", &p("Ürün videosu için kare kare açıklama yaz", "Write a frame-by-frame description for the product video"), "antigravity", Some("gemini-4-neon"), Some("high"), State::Running, 1), Some("🔎 product-demo.mp4".to_string())),
         (Item {
             attachments: vec![p("tasarim-taslagi.png", "design-draft.png"), p("renk-paleti.pdf", "color-palette.pdf")],
             team: Some(Team { roles: vec![
@@ -101,6 +103,20 @@ pub fn snapshot(dir: &str) -> Snapshot {
                 weekly_mins: None,
                 read_at: Some(now),
             }),
+            antigravity: Some(AgentQuota {
+                five_hour: QuotaWindow { left: Some(98.0), resets: Some(json!(now + 4 * 3600 + 51 * 60)) },
+                weekly: QuotaWindow { left: Some(98.0), resets: Some(json!(now + 6 * 86400 + 23 * 3600)) },
+                five_hour_mins: Some(300),
+                weekly_mins: Some(10080),
+                read_at: Some(now),
+            }),
+            antigravity_third: Some(AgentQuota {
+                five_hour: QuotaWindow { left: Some(100.0), resets: None },
+                weekly: QuotaWindow { left: Some(21.0), resets: Some(json!(now + 5 * 86400 + 2 * 3600)) },
+                five_hour_mins: Some(300),
+                weekly_mins: Some(10080),
+                read_at: Some(now),
+            }),
         },
         events: vec![
             ev("03:30", tf("queue.started_parallel", &[("n", "2")]), None),
@@ -110,6 +126,7 @@ pub fn snapshot(dir: &str) -> Snapshot {
             ev("06:08", tf("queue.job_failed", &[("title", &t_db), ("n", "3"), ("detail", &p("migration testi geçmedi", "the migration test did not pass"))]), Some("codex")),
             ev("06:09", started(&t_api, false, "gpt-6.2-sol", "high", ""), Some("codex")),
             ev("06:12", started(&t_logo, true, "sonnet", "medium", &tf("queue.attempt", &[("n", "2")])), Some("claude")),
+            ev("06:14", started(&p("Ürün videosu için kare kare açıklama yaz", "Write a frame-by-frame description for the product video"), false, "gemini-4-neon-high", "high", ""), Some("antigravity")),
         ],
     }
 }
@@ -154,6 +171,7 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
         run(Some(&p("Arayüz", "Interface")), "claude", "sonnet", 4, 11, (90_000, 4_100_000, 40_000), 0, &p("Tasarım sistemi ve 7 sayfa iskeleti hazır.", "Design system and 7 page skeletons ready.")),
         run(Some(&p("Sepet ve sipariş", "Cart and orders")), "codex", "gpt-6.2-sol", 3, 5, (60_000, 900_000, 12_000), 0, &p("Sepet, sipariş ve 63 test.", "Cart, orders and 63 tests.")),
         run(Some(&p("Ürün görselleri 1", "Product images 1")), "codex", "gpt-6.2-sol", 4, 7, (40_000, 700_000, 8_000), 21, &p("20 şerbetli ürün fotoğrafı.", "20 syrup-pastry product photos.")),
+        run(Some(&p("Araştırma", "Research")), "antigravity", "gemini-4-neon-high", 2, 6, (50_000, 300_000, 9_000), 0, &p("Rakip siteler ve fiyatlar özetlendi.", "Competitor sites and prices summarised.")),
     ];
     JobReport {
         id: id.into(),
@@ -165,6 +183,7 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
         totals: vec![
             AgentTotals { agent: "claude".into(), runs: 2, secs: 69 * 60, tokens: Tokens { input: 260_000, cached: 14_292_000, output: 118_000 }, cost_usd: Some(7.9), five_hour: win(24.0, 41.0), week: win(3.0, 6.0), images: 0 },
             AgentTotals { agent: "codex".into(), runs: 2, secs: 12 * 60, tokens: Tokens { input: 100_000, cached: 1_600_000, output: 20_000 }, cost_usd: None, five_hour: win(0.0, 38.0), week: win(61.0, 68.0), images: 21 },
+            AgentTotals { agent: "antigravity".into(), runs: 1, secs: 6 * 60, tokens: Tokens { input: 50_000, cached: 300_000, output: 9_000 }, cost_usd: None, five_hour: win(0.0, 2.0), week: win(1.0, 2.0), images: 0 },
         ],
         runs,
     }
@@ -205,7 +224,7 @@ pub fn snapshot_changes() -> Vec<dawnrun_core::snapshot::Change> {
         .collect()
 }
 
-/// Sample agent status: Codex through the VS Code extension, Claude on PATH, both signed in.
+/// Sample agent status: Codex through the VS Code extension, Claude on PATH, Antigravity from its installer; all signed in.
 pub fn agent_statuses() -> crate::AgentStatuses {
     use dawnrun_core::agents::AgentStatus;
     let ok = |path: &str, source: &str, editor: Option<&str>, version: &str, plan: &str| AgentStatus {
@@ -222,5 +241,6 @@ pub fn agent_statuses() -> crate::AgentStatuses {
     crate::AgentStatuses {
         codex: ok("~/.vscode/extensions/openai.chatgpt/bin/codex", "editor", Some("VS Code"), "0.130.0", "plus"),
         claude: ok("~/.local/bin/claude", "path", None, "2.1.332", "max"),
+        antigravity: AgentStatus { plan: None, ..ok("~/AppData/Local/agy/bin/agy.exe", "installer", None, "1.5.25", "") },
     }
 }

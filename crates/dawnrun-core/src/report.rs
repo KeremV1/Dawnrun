@@ -78,7 +78,7 @@ impl Window {
 pub struct RunStats {
     /// Team role name; None for the job's own (lead) agent.
     pub role: Option<String>,
-    /// "codex" | "claude".
+    /// "codex" | "claude" | "antigravity".
     pub agent: String,
     pub model: Option<String>,
     pub started: Option<DateTime<Utc>>,
@@ -206,6 +206,11 @@ pub fn read_log(path: &Path) -> Option<RunStats> {
             st.images += 1;
             continue;
         }
+        // Antigravity: a finished generate_image step
+        if interesting(br#""tool_name":"generate_image""#) && interesting(br#""state":"DONE""#) {
+            st.images += 1;
+            continue;
+        }
         if line.len() > 400_000 {
             continue;
         }
@@ -215,7 +220,9 @@ pub fn read_log(path: &Path) -> Option<RunStats> {
             || interesting(br#""type":"result""#)
             || interesting(b"rate_limit_event")
             || interesting(br#""agentMessage""#)
-            || interesting(br#""type":"system""#);
+            || interesting(br#""type":"system""#)
+            || interesting(br#""event":"init""#)
+            || interesting(br#""event":"result""#);
         if !keep {
             continue;
         }
@@ -229,7 +236,8 @@ pub fn read_log(path: &Path) -> Option<RunStats> {
                 times.push(t);
             }
             if kind == "spawn" {
-                st.agent = "claude".into();
+                // the Claude runner's note names no agent; Antigravity's does
+                st.agent = v.get("agent").and_then(Value::as_str).unwrap_or("claude").into();
             } else if kind == "thread" && st.agent.is_empty() {
                 st.agent = "codex".into();
             } else if kind == "exit" {
@@ -277,6 +285,30 @@ pub fn read_log(path: &Path) -> Option<RunStats> {
                     if let Some(t) = item["text"].as_str() {
                         st.last_text = short(t, 220);
                     }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        match v.get("event").and_then(Value::as_str) {
+            Some("init") => {
+                st.agent = "antigravity".into();
+                if st.model.is_none() {
+                    st.model = v.pointer("/init/model").and_then(Value::as_str).map(String::from);
+                }
+                continue;
+            }
+            Some("result") => {
+                st.agent = "antigravity".into();
+                let u = &v["result"]["usage"];
+                let t = Tokens {
+                    input: u["input_tokens"].as_u64().unwrap_or(0),
+                    cached: u["cache_read_tokens"].as_u64().unwrap_or(0),
+                    output: u["output_tokens"].as_u64().unwrap_or(0) + u["thinking_tokens"].as_u64().unwrap_or(0),
+                };
+                st.tokens.add(&t);
+                if let Some(r) = v["result"]["response"].as_str().filter(|r| !r.trim().is_empty()) {
+                    st.last_text = short(r, 220);
                 }
                 continue;
             }
@@ -473,7 +505,7 @@ pub fn one_line(r: &JobReport) -> String {
         }
     }
     for tot in &r.totals {
-        let name = if tot.agent == "claude" { "Claude" } else { "Codex" };
+        let name = crate::queue::Agent::parse(&tot.agent).unwrap_or(crate::queue::Agent::Codex).name();
         let mut s = tf("report.agent_runs", &[("agent", name), ("runs", &tot.runs.to_string()), ("time", &duration_text(tot.secs))]);
         if let Some(u) = tot.five_hour.used() {
             s.push_str(&tf("report.five_hour", &[("n", &(u.round() as i64).to_string())]));

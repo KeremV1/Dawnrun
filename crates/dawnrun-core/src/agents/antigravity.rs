@@ -565,7 +565,7 @@ fn run_inner(spec: &RunSpec, started: &mut bool) -> RunResult {
     if let Some(s) = settings {
         args.extend(["--settings".into(), s.to_string()]);
     }
-    st.note(json!({"dawnrun": "spawn", "args": args}));
+    st.note(json!({"dawnrun": "spawn", "agent": "antigravity", "args": args}));
 
     let mut cmd = command(&spec.launcher, &args);
     cmd.current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());

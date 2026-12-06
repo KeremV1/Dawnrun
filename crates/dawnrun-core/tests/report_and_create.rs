@@ -146,3 +146,36 @@ fn report_reads_codex_and_claude_logs() {
     let line = report::one_line(&r);
     assert!(line.contains("Claude 1 iş") && line.contains("Codex 1 iş") && line.contains("aynı anda en çok 2 ajan"), "{line}");
 }
+
+const AGY_LOG: &str = r#"{"agent":"antigravity","args":["--input-format","stream-json"],"dawnrun":"spawn","t":"2026-11-29T14:00:00Z"}
+{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-high","cwd":"C:\x","tools":["run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"generate_image","tool_info":{"name":"generate_image","parameters":{},"output":"ok"}}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":5,"output_tokens":1}}}
+{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Görsel hazır.\n","num_turns":1,"usage":{"input_tokens":1200,"output_tokens":30,"thinking_tokens":20,"cache_read_tokens":800,"total_tokens":1250}}}
+{"code":0,"dawnrun":"exit","t":"2026-11-29T14:04:00Z","why":"result success"}
+"#;
+
+#[test]
+fn report_reads_antigravity_logs() {
+    let (_t, qp) = queue();
+    let id = manifest::create(&qp, &NewJob { prompt: "x".into(), agent: Some("antigravity".into()), model: Some("gemini-4-neon".into()), ..Default::default() }).unwrap();
+    manifest::update(&qp, |m| {
+        let it = m.items.iter_mut().find(|i| i.id == id).unwrap();
+        it.state = State::Done;
+        it.started = Some("2026-11-29 12:00:00".into());
+        it.ended = Some("2026-11-29 23:00:00".into());
+    })
+    .unwrap();
+    std::fs::write(qp.log.join(format!("{id}-20261129-170000.jsonl")), AGY_LOG).unwrap();
+    let it = manifest::read(&qp).items.into_iter().find(|i| i.id == id).unwrap();
+    let r = report::job_report(&qp, &it);
+    assert_eq!(r.runs.len(), 1);
+    let run = &r.runs[0];
+    assert_eq!(run.agent, "antigravity");
+    assert_eq!(run.secs, 4 * 60);
+    assert_eq!((run.tokens.input, run.tokens.cached, run.tokens.output), (1200, 800, 50));
+    assert_eq!(run.images, 1);
+    assert_eq!(run.last_text, "Görsel hazır.");
+    dawnrun_core::i18n::set("tr");
+    assert!(report::one_line(&r).contains("Antigravity 1 iş"), "{}", report::one_line(&r));
+}

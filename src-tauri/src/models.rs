@@ -1,7 +1,9 @@
-//! Model lists for the job panel — both live, both free (no model turn, no quota):
+//! Model lists for the job panel — all live, all free (no model turn, no quota):
 //! - Codex: `codex app-server` → `model/list`; cached in `.data/models.json`.
 //! - Claude: `claude -p --input-format stream-json` → control request `initialize` → `models`
 //!   (the list the SDK's `supportedModels()` returns); cached in `.data/models-claude.json`.
+//! - Antigravity: `agy models` (one slug per model and effort), grouped into families
+//!   (`gemini-4-neon` with its efforts); cached in `.data/models-antigravity.json`.
 //!
 //! New models appear on their own once the CLI knows them.
 
@@ -26,6 +28,9 @@ pub struct ModelInfo {
     pub default_effort: Option<String>,
     #[serde(default)]
     pub is_default: bool,
+    /// Antigravity only: the quota pool the model draws from, "gemini" | "thirdParty" (Claude and GPT models).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -33,9 +38,11 @@ pub struct ModelInfo {
 pub struct ModelLists {
     pub codex: Vec<ModelInfo>,
     pub claude: Vec<ModelInfo>,
+    pub antigravity: Vec<ModelInfo>,
     /// "live" | "cache" | "none"
     pub codex_source: String,
     pub claude_source: String,
+    pub antigravity_source: String,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +138,7 @@ fn fetch_claude(exe: &Path) -> Option<Vec<ModelInfo>> {
                         .unwrap_or_default(),
                     default_effort: None,
                     is_default: default_resolved.as_deref() == Some(resolved.as_str()),
+                    group: None,
                     id,
                 })
             })
@@ -232,6 +240,7 @@ fn fetch_codex(exe: &Path) -> Option<Vec<ModelInfo>> {
                     efforts,
                     default_effort: m.get("defaultReasoningEffort").and_then(Value::as_str).map(str::to_string),
                     is_default: m.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
+                    group: None,
                     id,
                 });
             }
@@ -251,6 +260,36 @@ fn fetch_codex(exe: &Path) -> Option<Vec<ModelInfo>> {
 
 pub fn codex_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std::path::PathBuf>) -> (Vec<ModelInfo>, String) {
     cached_list(cache, "codex", force, || find().and_then(|exe| fetch_codex(&exe)))
+}
+
+/// `agy models` → families: Gemini first (agy's order), the Claude and GPT models after them.
+fn fetch_antigravity(exe: &Path) -> Option<Vec<ModelInfo>> {
+    use dawnrun_core::agents::antigravity::{list_models, pool_of, Pool};
+    use dawnrun_core::defaults::{antigravity_default_family, antigravity_families};
+    let fams = antigravity_families(&list_models(&dawnrun_core::agents::Launcher::exe(exe))?);
+    let default = antigravity_default_family(&fams);
+    let mut out: Vec<ModelInfo> = fams
+        .into_iter()
+        .map(|f| {
+            let third = pool_of(Some(&f.id)) == Pool::ThirdParty;
+            ModelInfo {
+                is_default: default.as_deref() == Some(f.id.as_str()),
+                // high when the family has it: agy's own default effort
+                default_effort: f.efforts.iter().find(|e| *e == "high").or(f.efforts.last()).cloned(),
+                description: String::new(),
+                group: Some(if third { "thirdParty" } else { "gemini" }.into()),
+                efforts: f.efforts,
+                name: f.name,
+                id: f.id,
+            }
+        })
+        .collect();
+    out.sort_by_key(|m| m.group.as_deref() == Some("thirdParty"));
+    Some(out).filter(|m| !m.is_empty())
+}
+
+pub fn antigravity_models(cache: &Path, force: bool, find: impl FnOnce() -> Option<std::path::PathBuf>) -> (Vec<ModelInfo>, String) {
+    cached_list(cache, "antigravity", force, || find().and_then(|exe| fetch_antigravity(&exe)))
 }
 
 fn unix_now() -> u64 {

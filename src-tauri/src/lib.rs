@@ -38,6 +38,19 @@ pub struct AgentQuota {
 pub struct Quota {
     pub codex: Option<AgentQuota>,
     pub claude: Option<AgentQuota>,
+    /// Antigravity's Gemini models.
+    pub antigravity: Option<AgentQuota>,
+    /// The Claude and GPT models Antigravity runs (a separate, smaller pool).
+    pub antigravity_third: Option<AgentQuota>,
+}
+
+fn quota(qp: &QueuePaths) -> Quota {
+    Quota {
+        codex: codex_quota(qp),
+        claude: claude_quota(qp),
+        antigravity: quota_from(&qp.antigravity_gemini_limits),
+        antigravity_third: quota_from(&qp.antigravity_third_limits),
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -46,7 +59,7 @@ pub struct EventView {
     /// "HH:mm"
     pub time: String,
     pub text: String,
-    /// "codex" | "claude" | null (queue-level event)
+    /// "codex" | "claude" | "antigravity" | null (queue-level event)
     pub agent: Option<String>,
 }
 
@@ -148,8 +161,9 @@ fn claude_quota(qp: &QueuePaths) -> Option<AgentQuota> {
     quota_from(&qp.claude_limits)
 }
 
-/// Read the quotas live and store them. Both are free: Codex `account/rateLimits/read`, Claude its `/usage`
-/// command. Fallbacks when those fail: a tiny Codex small-model turn (at most every 10 min) and a haiku probe.
+/// Read the quotas live and store them. All are free: Codex `account/rateLimits/read`, Claude its `/usage`
+/// command, Antigravity `agy usage --json` (both of its pools). Fallbacks when those fail: a tiny Codex
+/// small-model turn (at most every 10 min) and a haiku probe.
 #[tauri::command]
 async fn refresh_quota(dir: String, claude: bool) -> Result<Quota, String> {
     use dawnrun_core::agents::{self, Launcher};
@@ -163,7 +177,10 @@ async fn refresh_quota(dir: String, claude: bool) -> Result<Quota, String> {
                 let _ = agents::write_json_atomic(&qp.claude_limits, &l);
             }
         }
-        Quota { codex: codex_quota(&qp), claude: claude_quota(&qp) }
+        if let Some(p) = agents::find_for("antigravity", &qp).and_then(|exe| agents::antigravity::read_usage(&Launcher::exe(exe))) {
+            dawnrun_core::queue::write_antigravity_pools(&qp, &p);
+        }
+        quota(&qp)
     })
     .await
     .map_err(|e| e.to_string())
@@ -286,7 +303,7 @@ fn snapshot(dir: String) -> Result<Snapshot, String> {
         running,
         note,
         events: events(&board, &items, events_cutoff(&qp)),
-        quota: Quota { codex: codex_quota(&qp), claude: claude_quota(&qp) },
+        quota: quota(&qp),
         items,
     })
 }
@@ -684,21 +701,22 @@ fn set_default_effort(dir: String, effort: String) -> Result<(), String> {
     dawnrun_core::defaults::set_default_effort(&queue(&dir)?, &effort).map_err(|e| e.to_string())
 }
 
-/// Both agents' status for the window.
+/// Every agent's status for the window.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct AgentStatuses {
     codex: dawnrun_core::agents::AgentStatus,
     claude: dawnrun_core::agents::AgentStatus,
+    antigravity: dawnrun_core::agents::AgentStatus,
 }
 
 /// The last status check, with the program paths of the settings it was made for.
 #[derive(Default)]
-struct AgentStatusCache(std::sync::Mutex<Option<(std::time::Instant, [String; 2], AgentStatuses)>>);
+struct AgentStatusCache(std::sync::Mutex<Option<(std::time::Instant, [String; 3], AgentStatuses)>>);
 
 const AGENT_STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Installed / version / signed in for both agents. Free checks only (no prompt, no quota); the two agents
+/// Installed / version / signed in for every agent. Free checks only (no prompt, no quota); the agents
 /// are checked side by side. `recheck: false` answers from a result younger than 10 minutes.
 #[tauri::command]
 async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentStatusCache>) -> Result<AgentStatuses, String> {
@@ -708,7 +726,7 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
         return Ok(demo::agent_statuses());
     }
     let settings = Settings::load(&queue(&dir)?);
-    let key = [custom_path(Agent::Codex, &settings).to_string(), custom_path(Agent::Claude, &settings).to_string()];
+    let key = Agent::ALL.map(|a| custom_path(a, &settings).to_string());
     if !recheck {
         if let Some((at, k, s)) = cache.0.lock().map_err(|e| e.to_string())?.as_ref() {
             if k == &key && at.elapsed() < AGENT_STATUS_TTL {
@@ -719,8 +737,9 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
     let statuses = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|s| {
             let codex = s.spawn(|| agents::agent_status(Agent::Codex, &settings));
+            let antigravity = s.spawn(|| agents::agent_status(Agent::Antigravity, &settings));
             let claude = agents::agent_status(Agent::Claude, &settings);
-            AgentStatuses { codex: codex.join().unwrap_or_default(), claude }
+            AgentStatuses { codex: codex.join().unwrap_or_default(), claude, antigravity: antigravity.join().unwrap_or_default() }
         })
     })
     .await
@@ -1048,7 +1067,7 @@ fn remove_item(dir: String, id: String) -> Result<bool, String> {
     manifest::remove(&queue(&dir)?, &id).map_err(|e| e.to_string())
 }
 
-/// Model lists for the job panel (Codex live, Claude aliases). Runs off the UI thread.
+/// Model lists for the job panel (Codex live, Claude aliases, Antigravity families). Runs off the UI thread.
 #[tauri::command]
 async fn models(dir: String, force: bool) -> Result<models::ModelLists, String> {
     let qp = queue(&dir)?;
@@ -1056,7 +1075,9 @@ async fn models(dir: String, force: bool) -> Result<models::ModelLists, String> 
         let claude_cache = qp.data.join("models-claude.json");
         let (claude, claude_source) = models::claude_models(&claude_cache, force, || dawnrun_core::agents::find_for("claude", &qp));
         let (codex, codex_source) = models::codex_models(&qp.models, force, || dawnrun_core::agents::find_for("codex", &qp));
-        models::ModelLists { codex, claude, codex_source, claude_source }
+        let (antigravity, antigravity_source) =
+            models::antigravity_models(&qp.models_antigravity, force, || dawnrun_core::agents::find_for("antigravity", &qp));
+        models::ModelLists { codex, claude, antigravity, codex_source, claude_source, antigravity_source }
     })
     .await
     .map_err(|e| e.to_string())
@@ -1100,7 +1121,7 @@ fn start_queue(dir: String, parallel: usize, agent: Option<String>, ids: Vec<Str
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["--run-queue", "--dir", &dir, "--parallel", &parallel.clamp(1, 5).to_string()]);
-    if let Some(a) = agent.filter(|a| a == "codex" || a == "claude") {
+    if let Some(a) = agent.filter(|a| dawnrun_core::queue::Agent::parse(a).is_some()) {
         cmd.args(["--agent", &a]);
     }
     if !ids.is_empty() {
@@ -1140,6 +1161,7 @@ pub fn run_queue_cli(args: &[String]) -> i32 {
                 opts.agent = match it.next().map(String::as_str) {
                     Some("codex") => AgentFilter::Codex,
                     Some("claude") => AgentFilter::Claude,
+                    Some("antigravity") | Some("agy") => AgentFilter::Antigravity,
                     _ => AgentFilter::All,
                 }
             }
