@@ -31,6 +31,7 @@ struct Env {
     qp: QueuePaths,
     codex_rec: PathBuf,
     claude_rec: PathBuf,
+    agy_rec: PathBuf,
 }
 
 fn env() -> Option<Env> {
@@ -44,7 +45,7 @@ fn env() -> Option<Env> {
     let dir = tmp.path().to_path_buf();
     let qp = QueuePaths::new(dir.join("q"));
     qp.init().unwrap();
-    Some(Env { codex_rec: dir.join("codex.jsonl"), claude_rec: dir.join("claude.jsonl"), _tmp: tmp, dir, qp })
+    Some(Env { codex_rec: dir.join("codex.jsonl"), claude_rec: dir.join("claude.jsonl"), agy_rec: dir.join("agy.jsonl"), _tmp: tmp, dir, qp })
 }
 
 fn launcher(script: &str, rec: &Path) -> Launcher {
@@ -60,6 +61,8 @@ impl Env {
         EngineOptions {
             codex: Some(launcher("fake-app-server.mjs", &self.codex_rec)),
             claude: Some(launcher("fake-claude.mjs", &self.claude_rec)),
+            // every agent gets a fake: a test must never find a real agent program on this computer
+            antigravity: Some(launcher("fake-agy.mjs", &self.agy_rec)),
             tick: Duration::from_millis(50),
             keep_awake: false,
             ..EngineOptions::default()
@@ -280,7 +283,7 @@ fn handover_point_moves_the_job_before_the_wait_point() {
 #[test]
 fn no_handover_when_waiting_is_chosen_or_the_other_agent_is_off() {
     let Some(e) = env() else { return };
-    write_settings(&e, r#"{"agents":{"codex":{"whenLow":"handover"},"claude":{"enabled":false}}}"#);
+    write_settings(&e, r#"{"agents":{"codex":{"whenLow":"handover"},"claude":{"enabled":false},"antigravity":{"enabled":false}}}"#);
     let id = e.add("x", "codex", None, "happy");
     let mut o = e.opts();
     o.quota = Box::new(FnQuota(Box::new(|a| if a == Agent::Codex { Some(lim(97.0, 10.0)) } else { None })));

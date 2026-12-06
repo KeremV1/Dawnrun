@@ -475,12 +475,12 @@ fn image_dirs(spec: &RunSpec, cwd: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Run one prompt as one Antigravity conversation turn. Blocking. Afterwards (unless nothing started) the
-/// model's pool usage is written to `limits_file`.
+/// Run one prompt as one Antigravity conversation turn. Blocking. Afterwards (unless nothing started, or the
+/// run was stopped: a stop must not wait for a usage read) the model's pool usage is written to `limits_file`.
 pub fn run(spec: &RunSpec) -> RunResult {
     let mut started = false;
     let r = run_inner(spec, &mut started);
-    if started {
+    if started && r.exit != Exit::Stopped {
         write_pool_limits(spec);
     }
     r

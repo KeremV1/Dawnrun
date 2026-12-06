@@ -55,9 +55,13 @@ impl Env {
             job_title: "Site".into(),
             lead: "Claude · opus · high".into(),
             cwd: self.cwd.clone(),
-            team: Team { roles: vec![role("Tasarım", "codex", Some("gpt-6.2-sol")), role("Belgeler", "claude", Some("haiku")), role("  ", "codex", None)] },
+            team: Team { roles: vec![role("Tasarım", "codex", Some("gpt-6.2-sol")), role("Belgeler", "claude", Some("haiku")), role("Görsel", "antigravity", Some("gemini-4-neon")), role("  ", "codex", None)] },
             launcher: Box::new(move |a: &str| {
-                let script = if a == "claude" { "fake-claude.mjs" } else { "fake-app-server.mjs" };
+                let script = match a {
+                    "claude" => "fake-claude.mjs",
+                    "antigravity" => "fake-agy.mjs",
+                    _ => "fake-app-server.mjs",
+                };
                 Some(Launcher { program: "node".into(), pre_args: vec![fake(script)], env: vec![("FAKE_RECORD".into(), rec.clone())] })
             }),
             engine: false,
@@ -105,9 +109,9 @@ fn handshake_lists_tools_and_team() {
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "dawnrun");
     let tools = r[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["delegate", "wait", "team"]);
-    assert_eq!(tools[0]["inputSchema"]["properties"]["role"]["enum"], json!(["Tasarım", "Belgeler"]), "nameless roles left out");
+    assert_eq!(tools[0]["inputSchema"]["properties"]["role"]["enum"], json!(["Tasarım", "Belgeler", "Görsel"]), "nameless roles left out");
     let t = text(&r[2]);
-    assert!(t.contains("You lead (Claude · opus · high)") && t.contains("- Tasarım: Codex · gpt-6.2-sol") && t.contains("- Belgeler: Claude · haiku"), "{t}");
+    assert!(t.contains("You lead (Claude · opus · high)") && t.contains("- Tasarım: Codex · gpt-6.2-sol") && t.contains("- Belgeler: Claude · haiku") && t.contains("- Görsel: Antigravity · gemini-4-neon"), "{t}");
     assert_eq!(r[3]["error"]["code"], -32601);
     assert_eq!(r[4]["result"], json!({}));
 }
@@ -139,6 +143,26 @@ fn delegate_runs_the_teammate_and_continues_its_conversation() {
     assert_eq!(texts[1], "✓ \"Site\" · Belgeler (Claude) bitirdi");
     assert!(events.iter().all(|e| e.agent == "claude"));
     assert_eq!(team::read_events(&e.qp, pos).0.len(), 0, "nothing new after the position");
+}
+
+#[test]
+fn delegate_to_an_antigravity_teammate() {
+    let Some(e) = env() else { return };
+    let r = e.session(&[call(3, "delegate", json!({"role": "Görsel", "task": "draw the hero image"}))]);
+    assert_eq!(r[0]["result"]["isError"], false, "{r:?}");
+    assert_eq!(text(&r[0]), "Hello world");
+    let rec = e.records().into_iter().find(|x| x["stdin"].as_str().is_some_and(|s| s.contains("draw the hero image"))).expect("agy ran");
+    let argv: Vec<&str> = rec["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    // no model list cached: the family joins the default effort
+    assert!(argv.windows(2).any(|w| w == ["--model", "gemini-4-neon-medium"]), "{argv:?}");
+    assert!(!argv.contains(&"--add-dir"), "teammates get no team of their own");
+    let (events, _) = team::read_events(&e.qp, 0);
+    assert!(events.iter().all(|e| e.agent == "antigravity"), "{events:?}");
+    // the same role continues its conversation
+    e.session(&[call(4, "delegate", json!({"role": "Görsel", "task": "make it brighter"}))]);
+    let again = e.records().into_iter().find(|x| x["stdin"].as_str().is_some_and(|s| s.contains("make it brighter"))).expect("agy ran again");
+    let argv: Vec<&str> = again["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(argv.windows(2).any(|w| w == ["--conversation", "agy-conv-1"]), "{argv:?}");
 }
 
 #[test]

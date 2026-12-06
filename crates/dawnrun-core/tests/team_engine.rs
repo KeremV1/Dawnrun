@@ -35,7 +35,11 @@ fn the_team() -> Team {
 
 fn fake_launcher(rec: String) -> team::LauncherFor {
     Box::new(move |a: &str| {
-        let script = if a == "claude" { "fake-claude.mjs" } else { "fake-app-server.mjs" };
+        let script = match a {
+                    "claude" => "fake-claude.mjs",
+                    "antigravity" => "fake-agy.mjs",
+                    _ => "fake-app-server.mjs",
+                };
         Some(Launcher { program: "node".into(), pre_args: vec![fake(script)], env: vec![("FAKE_RECORD".into(), rec.clone())] })
     })
 }
@@ -232,8 +236,11 @@ fn lead_warning_follows_the_handover_point() {
     e.limits(99.0);
     std::fs::write(&e.qp.settings, r#"{"team":{"fallbackLeadUsed":100}}"#).unwrap();
     assert!(!text(&e.session(false, &[call(1, "team", json!({}))])[0]).contains("DAWNRUN"));
-    // The other agent switched off: nobody to hand over to.
+    // One other agent still on: the warning stays.
     std::fs::write(&e.qp.settings, r#"{"agents":{"codex":{"enabled":false}}}"#).unwrap();
+    assert!(text(&e.session(false, &[call(1, "team", json!({}))])[0]).contains("DAWNRUN"));
+    // Every other agent switched off: nobody to hand over to.
+    std::fs::write(&e.qp.settings, r#"{"agents":{"codex":{"enabled":false},"antigravity":{"enabled":false}}}"#).unwrap();
     assert!(!text(&e.session(false, &[call(1, "team", json!({}))])[0]).contains("DAWNRUN"));
 }
 
