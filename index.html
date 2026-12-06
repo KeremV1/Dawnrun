@@ -52,12 +52,14 @@
         <article class="card quota-card">
           <div class="quota-head">
             <span class="cap" data-i18n="quota.cap">Quota · used</span>
-            <span class="quota-tools"><span id="quota-age" class="muted small"></span><button id="quota-refresh" class="link-btn" data-i18n-title="quota.refreshTip" title="Read now · both reads are free (Codex quota query, Claude /usage)">↻</button></span>
+            <span class="quota-tools"><span id="quota-age" class="muted small"></span><button id="quota-refresh" class="link-btn" data-i18n-title="quota.refreshTip" title="Read now · every read is free (Codex quota query, Claude /usage, Antigravity usage)">↻</button></span>
           </div>
           <div class="quota-cols">
             <div class="quota-col" data-agent="codex" id="quota-codex"></div>
             <div class="quota-sep"></div>
             <div class="quota-col" data-agent="claude" id="quota-claude"></div>
+            <div class="quota-sep"></div>
+            <div class="quota-col" data-agent="antigravity" id="quota-antigravity"></div>
           </div>
         </article>
       </section>
@@ -73,7 +75,7 @@
         <article class="card events-card">
           <div class="events-head">
             <span class="cap" data-i18n="events.cap">RECENT EVENTS</span>
-            <span class="legend"><i class="dot codex"></i>Codex <i class="dot claude"></i>Claude
+            <span class="legend"><i class="dot codex"></i>Codex <i class="dot claude"></i>Claude <i class="dot antigravity"></i>Antigravity
               <button id="events-clear" class="link-btn" data-i18n="events.clear" data-i18n-title="events.clearTip" title="Hide the events so far (job logs and reports are kept)">Clear</button></span>
           </div>
           <div id="events" class="events"></div>
@@ -93,6 +95,7 @@
           <span class="divider"></span>
           <button id="btn-codex" class="agent codex" title="Start only Codex jobs"><i class="dot codex"></i><span class="lbl">Codex</span></button>
           <button id="btn-claude" class="agent claude" title="Start only Claude jobs"><i class="dot claude"></i><span class="lbl">Claude</span></button>
+          <button id="btn-antigravity" class="agent antigravity" title="Start only Antigravity jobs"><i class="dot antigravity"></i><span class="lbl">Antigravity</span></button>
           <button id="btn-parallel" data-i18n="btn.parallel">Start in parallel</button>
           <button id="btn-start" class="primary"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 1.5v7l6-3.5z" /></svg><span data-i18n="btn.start">Start</span></button>
         </div>

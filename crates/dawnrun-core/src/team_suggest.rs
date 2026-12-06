@@ -1,5 +1,5 @@
 //! "Suggest a team from the prompt": a model reads the job's prompt and the live model lists of both
-//! agents and proposes a lead (agent, model, effort) plus teammates. This module holds the pure parts:
+//! the three agents and proposes a lead (agent, model, effort) plus teammates. This module holds the pure parts:
 //! the request, parsing and checking the reply against the real model lists, and comparing two answers.
 
 use serde::{Deserialize, Serialize};
@@ -59,8 +59,12 @@ impl Suggestion {
 
 /// What Dawnrun learned from real team runs; the suggesting model gets it as rules.
 const LESSONS: &str = "\
-- Only Codex can generate images (built-in image generation). Any role that must create images, illustrations, \
-icons or photos goes to a Codex model.
+- Codex (built-in image generation) and Antigravity's Gemini models (its generate_image tool) can generate images; \
+Claude cannot. Any role that must create images, illustrations, icons or photos goes to a Codex or Gemini model.
+- Gemini models can also understand audio and video files (they can watch and listen to attached media); Codex and \
+Claude cannot.
+- Antigravity's Claude and GPT models draw from a separate, small quota pool. Use them only when explicitly useful; \
+prefer the Gemini models of Antigravity otherwise.
 - Give heavy work (architecture, large UI builds, tricky code) to strong models. Small/fast models (names like \
 Luna, Terra, Haiku) are fine for checks, reviews, copy edits and small, well-bounded tasks; on big tasks they tend to \
 give up early.
@@ -71,7 +75,7 @@ Do not split work that edits the same files: teammates would overwrite each othe
 - One role per kind of work; usually 2–5 roles, never more than 6. Do not add a role for something the lead can do \
 in a minute.
 - A visual review role (screenshots, layout and contrast checks) is useful for UI work.
-- Mixing both agents is welcome when it helps; do not force it.
+- Mixing agents is welcome when it helps; do not force it.
 - Effort: never below \"medium\" for real work; \"high\" for the lead and hard roles. Use only effort values listed \
 for that model.
 - If the prompt or the user's note demands a specific agent or model for something, follow it.";
@@ -96,7 +100,7 @@ fn list_text(agent: &str, models: &[ModelBrief]) -> String {
 }
 
 /// The full request. `attachments`: file names the job carries (the model sees names only).
-pub fn request(prompt: &str, attachments: &[String], codex: &[ModelBrief], claude: &[ModelBrief]) -> String {
+pub fn request(prompt: &str, attachments: &[String], codex: &[ModelBrief], claude: &[ModelBrief], antigravity: &[ModelBrief]) -> String {
     let total = prompt.chars().count();
     let mut p: String = prompt.trim().chars().take(PROMPT_CHARS).collect();
     if total > PROMPT_CHARS {
@@ -107,16 +111,17 @@ pub fn request(prompt: &str, attachments: &[String], codex: &[ModelBrief], claud
         "You set up a team of AI coding agents for one job. A lead agent gets the job and delegates parts of it to \
 teammates, who run in parallel in the same project folder. Read the job's prompt and propose the lead and the \
 teammates, choosing agent, model and effort for each from the lists below.\n\n\
-AVAILABLE MODELS (use these exact ids)\n{}{}\n\
+AVAILABLE MODELS (use these exact ids; Antigravity's models are families, pick one of the listed efforts)\n{}{}{}\n\
 RULES\n{LESSONS}\n\n\
 Reply with ONE JSON object and nothing else:\n\
-{{\"lead\": {{\"agent\": \"claude|codex\", \"model\": \"<id>\", \"effort\": \"<effort>\"}},\n \
-\"roles\": [{{\"name\": \"<short role name in the prompt's language>\", \"agent\": \"claude|codex\", \"model\": \"<id>\", \
+{{\"lead\": {{\"agent\": \"claude|codex|antigravity\", \"model\": \"<id>\", \"effort\": \"<effort>\"}},\n \
+\"roles\": [{{\"name\": \"<short role name in the prompt's language>\", \"agent\": \"claude|codex|antigravity\", \"model\": \"<id>\", \
 \"effort\": \"<effort>\", \"why\": \"<one short line in {lang}>\"}}],\n \"summary\": \"<one or two sentences in {lang}>\"}}\n\
 An empty \"roles\" list means the lead should work alone.\n\n\
 ATTACHED FILES: {att}\n\n<<<PROMPT\n{p}\nPROMPT>>>",
         list_text("codex", codex),
         list_text("claude", claude),
+        list_text("antigravity", antigravity),
         lang = crate::i18n::language_name(),
     )
 }
@@ -142,16 +147,20 @@ fn real_effort(v: Option<&str>, model: Option<&str>, list: &[ModelBrief]) -> Opt
 
 /// Parses the reply (the JSON object may be wrapped in prose or a code fence) and keeps only what the
 /// model lists allow: unknown models become the agent's default, efforts a model lacks are dropped.
-pub fn parse(reply: &str, codex: &[ModelBrief], claude: &[ModelBrief]) -> Result<Suggestion, String> {
+pub fn parse(reply: &str, codex: &[ModelBrief], claude: &[ModelBrief], antigravity: &[ModelBrief]) -> Result<Suggestion, String> {
     let (Some(a), Some(b)) = (reply.find('{'), reply.rfind('}')) else {
         return Err(t("suggest.no_json"));
     };
     let raw: serde_json::Value = serde_json::from_str(&reply[a..=b]).map_err(|e| tf("suggest.bad_json", &[("error", &e.to_string())]))?;
-    let list_of = |agent: &str| if agent == "codex" { codex } else { claude };
+    let list_of = |agent: &str| match agent {
+        "codex" => codex,
+        "antigravity" => antigravity,
+        _ => claude,
+    };
     let agent_of = |v: Option<&serde_json::Value>| {
         let a = v.and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
         match a.as_str() {
-            "codex" | "claude" => Some(a),
+            "codex" | "claude" | "antigravity" => Some(a),
             _ => None,
         }
     };
@@ -195,10 +204,16 @@ pub fn same(a: &Suggestion, b: &Suggestion) -> bool {
 }
 
 /// The default suggesting model of an agent: one solid, mid-priced model (lists are newest first).
-/// Claude: the newest Sonnet. Codex: the newest Sol.
+/// Claude: the newest Sonnet. Codex: the newest Sol. Antigravity: the first Gemini family (not an
+/// Orchestrator), the same one jobs use by default.
 pub fn default_planner<'a>(agent: &str, ids: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let key = if agent == "codex" { "sol" } else { "sonnet" };
-    ids.into_iter().find(|id| id.to_lowercase().contains(key)).map(str::to_string)
+    let mut ids = ids.into_iter();
+    match agent {
+        "antigravity" => ids.find(|id| id.starts_with("gemini-") && !id.contains("orchestrator")),
+        "codex" => ids.find(|id| id.to_lowercase().contains("sol")),
+        _ => ids.find(|id| id.to_lowercase().contains("sonnet")),
+    }
+    .map(str::to_string)
 }
 
 /// The effort to send: the wanted one when the model offers it, else "medium" when offered, else none.
@@ -214,30 +229,39 @@ mod tests {
     fn m(id: &str, name: &str, efforts: &[&str]) -> ModelBrief {
         ModelBrief { id: id.into(), name: name.into(), description: String::new(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default_effort: None }
     }
-    fn lists() -> (Vec<ModelBrief>, Vec<ModelBrief>) {
+    fn lists() -> (Vec<ModelBrief>, Vec<ModelBrief>, Vec<ModelBrief>) {
         (
             vec![m("gpt-6.2-sol", "GPT-6.2-Sol", &["low", "medium", "high"]), m("gpt-6-luna", "GPT-6-Luna", &["low", "medium"])],
             vec![m("opus", "Opus 5.5", &["low", "medium", "high", "max"]), m("sonnet", "Sonnet 5.5", &["low", "medium", "high"])],
+            vec![
+                m("gemini-4-neon", "Gemini 4 Neon", &["low", "medium", "high"]),
+                m("gemini-4-orchestrator-neon", "Orchestrator (Neon)", &[]),
+                m("claude-sonnet-5-5", "Claude Sonnet 5.5", &["low", "medium", "high"]),
+            ],
         )
     }
 
     #[test]
     fn request_lists_models_rules_and_cuts_long_prompts() {
-        let (cx, cl) = lists();
+        let (cx, cl, ag) = lists();
         let long = "a".repeat(PROMPT_CHARS + 10);
-        let r = request(&long, &["palet.png".into()], &cx, &cl);
+        let r = request(&long, &["palet.png".into()], &cx, &cl, &ag);
         assert!(r.contains("id \"gpt-6.2-sol\" (GPT-6.2-Sol); efforts: low, medium, high"));
         assert!(r.contains("id \"opus\" (Opus 5.5)"));
-        assert!(r.contains("Only Codex can generate images"));
+        assert!(r.contains("id \"gemini-4-neon\" (Gemini 4 Neon); efforts: low, medium, high"));
+        assert!(r.contains("Antigravity's Gemini models (its generate_image tool) can generate images"));
+        assert!(r.contains("understand audio and video"));
+        assert!(r.contains("claude|codex|antigravity"));
         assert!(r.contains("ATTACHED FILES: palet.png"));
         assert!(r.contains(&format!("{} characters in total", PROMPT_CHARS + 10)));
         assert!(!r.contains(&"a".repeat(PROMPT_CHARS + 1)));
-        assert!(request("x", &[], &[], &cl).contains("codex: (not available"));
+        let none = request("x", &[], &[], &cl, &[]);
+        assert!(none.contains("codex: (not available") && none.contains("antigravity: (not available"));
     }
 
     #[test]
     fn parse_checks_models_and_efforts() {
-        let (cx, cl) = lists();
+        let (cx, cl, ag) = lists();
         let reply = r#"Here you go:
 ```json
 {"lead": {"agent": "Claude", "model": "Opus 5.5", "effort": "high"},
@@ -249,7 +273,7 @@ mod tests {
  ],
  "summary": "Opus yönetir."}
 ```"#;
-        let s = parse(reply, &cx, &cl).unwrap();
+        let s = parse(reply, &cx, &cl, &ag).unwrap();
         assert_eq!(s.lead, Lead { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) });
         assert_eq!(s.roles.len(), 2);
         assert_eq!(s.roles[0].model.as_deref(), Some("gpt-6.2-sol"));
@@ -261,22 +285,35 @@ mod tests {
     }
 
     #[test]
+    fn parse_accepts_antigravity_families_and_names() {
+        let (cx, cl, ag) = lists();
+        let reply = r#"{"lead": {"agent": "antigravity", "model": "Gemini 4 Neon", "effort": "high"},
+ "roles": [{"name": "Medya", "agent": "Antigravity", "model": "gemini-4-neon", "effort": "xhigh"},
+           {"name": "Nope", "agent": "antigravity", "model": "gemini-9-x", "effort": "low"}]}"#;
+        let s = parse(reply, &cx, &cl, &ag).unwrap();
+        assert_eq!(s.lead, Lead { agent: "antigravity".into(), model: Some("gemini-4-neon".into()), effort: Some("high".into()) });
+        assert_eq!(s.roles[0].model.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(s.roles[0].effort, None);
+        assert_eq!(s.roles[1].model, None);
+    }
+
+    #[test]
     fn parse_rejects_missing_lead_or_json() {
-        let (cx, cl) = lists();
-        assert!(parse("no json here", &cx, &cl).is_err());
-        assert!(parse(r#"{"roles": []}"#, &cx, &cl).is_err());
-        assert!(parse(r#"{"lead": {"agent": "unknown"}}"#, &cx, &cl).is_err());
-        let alone = parse(r#"{"lead": {"agent": "codex", "model": "gpt-6.2-sol", "effort": "high"}}"#, &cx, &cl).unwrap();
+        let (cx, cl, ag) = lists();
+        assert!(parse("no json here", &cx, &cl, &ag).is_err());
+        assert!(parse(r#"{"roles": []}"#, &cx, &cl, &ag).is_err());
+        assert!(parse(r#"{"lead": {"agent": "unknown"}}"#, &cx, &cl, &ag).is_err());
+        let alone = parse(r#"{"lead": {"agent": "codex", "model": "gpt-6.2-sol", "effort": "high"}}"#, &cx, &cl, &ag).unwrap();
         assert!(alone.roles.is_empty());
     }
 
     #[test]
     fn same_ignores_names_and_efforts() {
-        let (cx, cl) = lists();
-        let a = parse(r#"{"lead":{"agent":"claude","model":"opus"},"roles":[{"name":"A","agent":"codex","model":"gpt-6.2-sol"},{"name":"B","agent":"claude","model":"sonnet"}]}"#, &cx, &cl).unwrap();
-        let b = parse(r#"{"lead":{"agent":"claude","model":"opus","effort":"high"},"roles":[{"name":"Y","agent":"claude","model":"sonnet","effort":"medium"},{"name":"X","agent":"codex","model":"gpt-6.2-sol"}]}"#, &cx, &cl).unwrap();
+        let (cx, cl, ag) = lists();
+        let a = parse(r#"{"lead":{"agent":"claude","model":"opus"},"roles":[{"name":"A","agent":"codex","model":"gpt-6.2-sol"},{"name":"B","agent":"claude","model":"sonnet"}]}"#, &cx, &cl, &ag).unwrap();
+        let b = parse(r#"{"lead":{"agent":"claude","model":"opus","effort":"high"},"roles":[{"name":"Y","agent":"claude","model":"sonnet","effort":"medium"},{"name":"X","agent":"codex","model":"gpt-6.2-sol"}]}"#, &cx, &cl, &ag).unwrap();
         assert!(same(&a, &b));
-        let c = parse(r#"{"lead":{"agent":"codex","model":"gpt-6.2-sol"},"roles":[]}"#, &cx, &cl).unwrap();
+        let c = parse(r#"{"lead":{"agent":"codex","model":"gpt-6.2-sol"},"roles":[]}"#, &cx, &cl, &ag).unwrap();
         assert!(!same(&a, &c));
     }
 
@@ -285,11 +322,16 @@ mod tests {
         assert_eq!(default_planner("codex", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol"]), Some("gpt-6.2-sol".into()));
         assert_eq!(default_planner("codex", ["gpt-6-luna"]), None);
         assert_eq!(default_planner("claude", ["opus", "sonnet", "claude-sonnet-5"]), Some("sonnet".into()));
+        assert_eq!(
+            default_planner("antigravity", ["gemini-4-orchestrator-neon", "gemini-4-neon", "claude-sonnet-5-5"]),
+            Some("gemini-4-neon".into())
+        );
+        assert_eq!(default_planner("antigravity", ["claude-sonnet-5-5"]), None);
     }
 
     #[test]
     fn planner_effort_falls_back_to_medium() {
-        let (cx, _) = lists();
+        let (cx, _, _) = lists();
         assert_eq!(planner_effort("gpt-6.2-sol", Some("high"), &cx), Some("high".into()));
         assert_eq!(planner_effort("gpt-6-luna", Some("high"), &cx), Some("medium".into()));
         assert_eq!(planner_effort("gpt-6-luna", None, &cx), Some("medium".into()));

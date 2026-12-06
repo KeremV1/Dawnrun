@@ -11,7 +11,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import logoUrl from '../assets/dawnrun-256.png';
 import { t, tp, setLang, lang, locale, resolveLang, LANGS, LANGUAGE_NAMES, type Lang, type MessageKey } from './i18n';
 
-type Agent = 'codex' | 'claude';
+type Agent = 'codex' | 'claude' | 'antigravity';
 type State = 'waiting' | 'running' | 'done' | 'failed';
 
 interface Item {
@@ -26,17 +26,17 @@ interface AgentQuota { fiveHour: QuotaWindow; weekly: QuotaWindow; fiveHourMins?
 interface EventView { time: string; text: string; agent: Agent | null }
 interface Snapshot {
   dir: string; demo: boolean; running: boolean; note: string | null; items: Item[];
-  quota: { codex: AgentQuota | null; claude: AgentQuota | null }; events: EventView[];
+  quota: { codex: AgentQuota | null; claude: AgentQuota | null; antigravity: AgentQuota | null; antigravityThird: AgentQuota | null }; events: EventView[];
 }
 interface AddResult { added: string[]; skipped: string[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const AGENT_NAME: Record<Agent, string> = { codex: 'Codex', claude: 'Claude' };
-const AGENTS: Agent[] = ['codex', 'claude'];
+const AGENT_NAME: Record<Agent, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' };
+const AGENTS: Agent[] = ['codex', 'claude', 'antigravity'];
 /** "↪ Codex'ten devralındı" for a job handed over from another agent, else ''. */
 function handedText(from: string | null | undefined): string {
-  if (from !== 'codex' && from !== 'claude') return '';
-  return t(from === 'codex' ? 'job.handedFrom.codex' : 'job.handedFrom.claude');
+  if (from !== 'codex' && from !== 'claude' && from !== 'antigravity') return '';
+  return t(`job.handedFrom.${from}` as MessageKey);
 }
 /** An agent switched off in Settings keeps its jobs waiting; its choices are shown, faded and not clickable. */
 const isOn = (a: Agent) => settings.agents[a]?.enabled ?? true;
@@ -121,7 +121,7 @@ function quotaRow(label: string, w: QuotaWindow, long: boolean) {
   }
   return row;
 }
-function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, waiting: number) {
+function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, waiting: number, third?: AgentQuota | null) {
   host.replaceChildren();
   const head = el('div', 'agent-head');
   head.append(el('i', `dot ${agent}`), el('span', '', AGENT_NAME[agent]));
@@ -138,8 +138,21 @@ function renderQuota(host: HTMLElement, agent: Agent, q: AgentQuota | null, wait
   if (!q) { host.append(el('div', 'quota-empty', t('quota.notRead'))); return; }
   // One long window only (some plans): it is also stored as the weekly one, so show it once.
   const singleLong = (q.fiveHourMins ?? 0) >= 1440;
+  if (agent === 'antigravity') host.append(el('div', 'muted small', t('quota.group.gemini')));
   if (!singleLong) host.append(quotaRow(windowLabel(q.fiveHourMins, 'quota.fiveHour'), q.fiveHour, false));
   if (q.weekly.left !== null || !q.fiveHourMins) host.append(quotaRow(windowLabel(q.weeklyMins, 'quota.weekly'), q.weekly, true));
+  if (third) host.append(thirdPoolLine(third));
+}
+/** Antigravity's separate "Claude & GPT models" pool: one small muted line; it only stands out when that pool runs low. */
+function thirdPoolLine(q: AgentQuota) {
+  const left = (w: QuotaWindow) => (w.left === null ? null : Math.max(0, Math.min(100, Math.round(w.left))));
+  const five = left(q.fiveHour), week = left(q.weekly);
+  const show = (v: number | null) => (v === null ? '—' : pctText(v));
+  const lowest = Math.min(five ?? 100, week ?? 100);
+  const line = el('div', `qthird${lowest <= 10 ? ' bad' : lowest <= 25 ? ' low' : ''}`,
+    t('quota.third', { group: t('quota.group.third'), weekly: show(week), five: show(five) }));
+  line.title = t('quota.thirdTip');
+  return line;
 }
 
 // ---------------------------------------------------------------- agent status (installed / signed in)
@@ -150,9 +163,10 @@ interface AgentStatus {
 }
 type AgentStatuses = Record<Agent, AgentStatus>;
 type AgentState = 'off' | 'missing' | 'signedOut' | 'noPlan' | 'found' | 'ready' | 'checking';
-const INSTALL_URL: Record<Agent, string> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
+// Antigravity has no install page here yet (installing comes in a later version)
+const INSTALL_URL: Partial<Record<Agent, string>> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
 const PLANS_URL = 'https://claude.com/pricing';
-const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude' };
+const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude', antigravity: 'agy' };
 let agentStatus: AgentStatuses | null = null;
 let agentChecking = false;
 let agentCheckedAt = 0;
@@ -270,9 +284,11 @@ function checkAgainButton(cls = 'link-btn') {
   b.onclick = () => void checkAgents(true);
   return b;
 }
-function installLink(a: Agent) {
+function installLink(a: Agent): HTMLElement | null {
+  const url = INSTALL_URL[a];
+  if (!url) return null;
   const link = el('button', 'link-btn', t('agent.installPage'));
-  link.onclick = () => void openUrl(INSTALL_URL[a]).catch((e) => toast(String(e)));
+  link.onclick = () => void openUrl(url).catch((e) => toast(String(e)));
   return link;
 }
 function signInCommand(a: Agent) {
@@ -289,7 +305,7 @@ function agentHint(a: Agent, withCheck = true): HTMLElement | null {
   if (st === 'missing') {
     const bad = !!agentStatus?.[a].customPathInvalid;
     box.append(el('span', '', bad ? t('agent.hint.badPath', { agent: AGENT_NAME[a] }) : t('agent.hint.install', { agent: AGENT_NAME[a] })));
-    acts.append(installLink(a));
+    const il = installLink(a); if (il) acts.append(il);
   } else if (st === 'noPlan') {
     box.append(el('span', '', t('agent.hint.noPlan', { agent: AGENT_NAME[a] })));
     const plans = el('button', 'link-btn', t('agent.seePlans'));
@@ -331,7 +347,7 @@ function maybeShowSetup() {
   const dismiss = () => { try { localStorage.setItem(SETUP_SEEN, '1'); } catch { /* private mode */ } closeDialog(); };
   const cards = AGENTS.map((a) => {
     const c = el('div', `agent-card ${a}`);
-    const head = el('div', 'setup-head'); head.append(el('i', `dot ${a}`), el('strong', 'grow', AGENT_NAME[a]), installLink(a));
+    const head = el('div', 'setup-head'); head.append(el('i', `dot ${a}`), el('strong', 'grow', AGENT_NAME[a]), installLink(a) ?? el('span'));
     c.append(head, el('div', 'muted small', t('agent.setup.afterInstall')), signInCommand(a));
     return c;
   });
@@ -369,7 +385,8 @@ function modelChip(it: Item) {
     return c;
   }
   const c = el('span', `chip ${a}${isOn(a) ? '' : ' inactive'}`);
-  c.append(el('i', `dot ${a}`), el('span', '', `${name} · ${EFFORT_NAME[effort] ?? effort}`));
+  const plain = noEffort(a, modelEfforts(a, id));   // a family without efforts shows just its name
+  c.append(el('i', `dot ${a}`), el('span', '', plain ? name : `${name} · ${EFFORT_NAME[effort] ?? effort}`));
   c.title = `${t('chip.tip', { agent: AGENT_NAME[a], model: it.model ?? t('common.withDefault', { v: name }), effort: it.effort ?? t('common.withDefault', { v: effort }) })}${isOn(a) ? '' : `\n${OFF(a)}`}`;
   return c;
 }
@@ -483,9 +500,9 @@ function renderEvents(events: EventView[]) {
 }
 
 // ---------------------------------------------------------------- drawer
-interface ModelInfo { id: string; name: string; description: string; efforts: string[]; defaultEffort: string | null; isDefault: boolean }
+interface ModelInfo { id: string; name: string; description: string; efforts: string[]; defaultEffort: string | null; isDefault: boolean; group?: 'gemini' | 'thirdParty' }
 type ListSource = 'live' | 'cache' | 'none';
-interface ModelLists { codex: ModelInfo[]; claude: ModelInfo[]; codexSource: ListSource; claudeSource: ListSource }
+interface ModelLists { codex: ModelInfo[]; claude: ModelInfo[]; antigravity: ModelInfo[]; codexSource: ListSource; claudeSource: ListSource; antigravitySource: ListSource }
 interface Patch { agent?: string | null; model?: string | null; effort?: string | null; cwd?: string | null; team?: Team | null }
 interface Role { name: string; agent: Agent; model: string | null; effort: string | null }
 interface Team { roles: Role[] }
@@ -706,21 +723,34 @@ function modelLabel(agent: Agent, id: string | null) {
   return models?.[agent]?.find((m) => m.id === id)?.name ?? id;
 }
 function pickLine(agent: Agent, model: string | null, effort: string | null) {
-  return `${AGENT_NAME[agent]} · ${modelLabel(agent, model)}${effort ? ' · ' + (EFFORT_NAME[effort] ?? effort) : ''}`;
+  const shown = effort && !noEffort(agent, modelEfforts(agent, model));
+  return `${AGENT_NAME[agent]} · ${modelLabel(agent, model)}${shown ? ' · ' + (EFFORT_NAME[effort!] ?? effort) : ''}`;
 }
-/** Same rule as the backend: Claude's newest Sonnet, Codex's newest Sol (lists are newest first). */
+/** Same rule as the backend: Claude's newest Sonnet, Codex's newest Sol, Antigravity's default family (lists are newest first). */
 function defaultPlanner(agent: Agent): string | null {
+  if (agent === 'antigravity') return models?.antigravity?.find((m) => m.isDefault)?.id ?? null;
   const key = agent === 'codex' ? 'sol' : 'sonnet';
   return models?.[agent]?.find((m) => m.id.toLowerCase().includes(key))?.id ?? null;
 }
-const otherAgent = (a: Agent): Agent => (a === 'codex' ? 'claude' : 'codex');
-/** What runs when no model is chosen (same rule as the engine): Claude Opus, Codex's newest Sol. */
+/** The "other" agent: Codex and Claude pair up (as the backend's second opinion does); Antigravity pairs with Claude. */
+/** The second opinion's agent, as the backend picks it: the first usable agent in Claude → Codex → Antigravity
+ *  order other than `a` (any other one when none looks usable yet). Also a new teammate's default agent. */
+const SECOND_ORDER: Agent[] = ['claude', 'codex', 'antigravity'];
+const otherAgent = (a: Agent): Agent => {
+  const others = SECOND_ORDER.filter((x) => x !== a);
+  return others.find((x) => agentState(x) === 'ready' || agentState(x) === 'found') ?? others[0];
+};
+/** What runs when no model is chosen (same rule as the engine): Claude Opus, Codex's newest Sol, Antigravity's first Gemini family. */
 function defaultModel(agent: Agent): ModelInfo | undefined {
   const list = models?.[agent] ?? [];
+  if (agent === 'antigravity') return list.find((m) => m.isDefault);
   return agent === 'claude'
     ? list.find((m) => m.id === 'opus') ?? list.find((m) => m.isDefault)
     : list.find((m) => m.id.toLowerCase().includes('sol')) ?? list.find((m) => m.isDefault);
 }
+/** An Antigravity family without efforts (e.g. the orchestrator) has no effort to choose. */
+const noEffort = (agent: Agent, efforts: string[]) => agent === 'antigravity' && !!models && !efforts.length;
+const THIRD_GROUP = () => t('model.group.third');
 /** The effort the engine uses when none is chosen (Ayarlar; medium until it is read). */
 let defaultEffort = 'medium';
 /** The suggestion card being edited ("<job id or draft>:p|a"), if any. */
@@ -734,7 +764,7 @@ function modelEfforts(agent: Agent, model: string | null): string[] {
   return (list.find((m) => m.id === model) ?? defaultModel(agent))?.efforts ?? [];
 }
 
-/** Agent switch (Codex · Claude). An agent switched off in Ayarlar is shown, disabled. */
+/** Agent switch (Codex · Claude · Antigravity). An agent switched off in Ayarlar is shown, disabled. */
 function agentSeg(cur: Agent, pick: (a: Agent) => void) {
   const seg = el('div', 'seg');
   for (const a of AGENTS) {
@@ -759,14 +789,21 @@ function modelSelect(agent: Agent, value: string | null, onChange: (m: string | 
   // The default model is listed once, where it belongs; its value '' means "follow the default".
   const inList = !!fallback && list.some((m) => m.id === fallback.id);
   if (!inList) s.append(new Option(fallback ? fallback.name : t('model.defaultOpt'), ''));
-  for (const m of list) s.append(new Option(m.name, inList && m.id === fallback!.id ? '' : m.id));
+  const opt = (m: ModelInfo) => new Option(m.name, inList && m.id === fallback!.id ? '' : m.id);
+  const third = agent === 'antigravity' ? list.filter((m) => m.group === 'thirdParty') : [];
+  for (const m of list) if (!third.includes(m)) s.append(opt(m));
+  if (third.length) { const g = document.createElement('optgroup'); g.label = THIRD_GROUP(); for (const m of third) g.append(opt(m)); s.append(g); }
   if (value && !list.some((m) => m.id === value)) s.append(new Option(value, value));
   s.value = value && !(inList && value === fallback!.id) ? value : '';
   s.onchange = () => onChange(s.value || null);
   return withDefTag(s);
 }
-function effortSelect(efforts: string[], value: string | null, onChange: (e: string | null) => void) {
+function effortSelect(efforts: string[], value: string | null, onChange: (e: string | null) => void, agent?: Agent) {
   const s = el('select', 'role-select'); s.title = t('common.effort');
+  if (agent && noEffort(agent, efforts)) {
+    s.append(new Option(t('effort.none'), '')); s.disabled = true; s.title = t('effort.noneTip');
+    return s;
+  }
   const inList = efforts.includes(defaultEffort);
   if (!inList) s.append(new Option(EFFORT_NAME[defaultEffort] ?? defaultEffort, ''));
   for (const e of efforts) s.append(new Option(EFFORT_NAME[e] ?? e, inList && e === defaultEffort ? '' : e));
@@ -796,7 +833,7 @@ function editRow(x: Pick3 & { name?: string }, label: string, remove: (() => voi
   } else row.append(leadName(label));
   const agents = agentSeg(x.agent, (a) => { x.agent = a; x.model = null; if (x.effort && !modelEfforts(a, null).includes(x.effort)) x.effort = null; changed(); });
   const model = modelSelect(x.agent, x.model, (m) => { x.model = m; if (x.effort && !modelEfforts(x.agent, x.model).includes(x.effort)) x.effort = null; changed(); });
-  const effort = effortSelect(modelEfforts(x.agent, x.model), x.effort, (e) => { x.effort = e; if (changed !== reopenDrawer) changed(); });
+  const effort = effortSelect(modelEfforts(x.agent, x.model), x.effort, (e) => { x.effort = e; if (changed !== reopenDrawer) changed(); }, x.agent);
   row.append(agents, model, effort);
   if (remove) { const del = el('button', 'icon-btn', '✕'); del.title = t('team.removeFromSuggestion'); del.onclick = remove; row.append(del); }
   else row.append(leadLock());
@@ -808,11 +845,11 @@ function plannerSettings() {
   const box = el('div', 'planner');
   const row = el('div', 'opts');
   const model = el('select', 'role-select'); model.title = t('planner.modelTip');
-  for (const a of ['claude', 'codex'] as Agent[]) {
+  for (const a of ['claude', 'codex', 'antigravity'] as Agent[]) {
     const g = document.createElement('optgroup'); g.label = AGENT_NAME[a];
     const def = defaultPlanner(a);
     g.append(new Option(t('planner.defaultOpt', { agent: AGENT_NAME[a], model: def ? modelLabel(a, def) : t('common.defaultTag') }), `${a}|`));
-    for (const m of models?.[a] ?? []) if (m.id !== def) g.append(new Option(`${AGENT_NAME[a]} · ${m.name}`, `${a}|${m.id}`));
+    for (const m of models?.[a] ?? []) if (m.id !== def) g.append(new Option(`${AGENT_NAME[a]} · ${m.name}${m.group === 'thirdParty' ? ' ✦' : ''}`, `${a}|${m.id}`));
     model.append(g);
   }
   model.value = `${planner.agent}|${planner.model ?? ''}`;
@@ -964,7 +1001,7 @@ function teamSection(it: Item, editable: boolean, saveRoles?: (roles: Role[]) =>
       const info = list2.find((x) => x.id === m);
       roles[i] = { ...r, model: m, effort: r.effort && info?.efforts.includes(r.effort) ? r.effort : null }; void save(roles);
     });
-    const effort = effortSelect(modelEfforts(r.agent, r.model), r.effort, (e) => { roles[i] = { ...r, effort: e }; void save(roles); });
+    const effort = effortSelect(modelEfforts(r.agent, r.model), r.effort, (e) => { roles[i] = { ...r, effort: e }; void save(roles); }, r.agent);
     const x = el('button', 'icon-btn', '✕'); x.title = t('team.removeRole');
     x.onclick = () => { roles.splice(i, 1); void save(roles); };
     row.append(name, agents, model, effort, x);
@@ -1476,7 +1513,7 @@ function openComposer() {
     const model = modelSelect(draft.agent, draft.model, (m) => {
       draft.model = m; const info = list.find((x) => x.id === m); if (draft.effort && !info?.efforts.includes(draft.effort)) draft.effort = null; keepDraft(); openComposer();
     });
-    const effort = effortSelect(modelEfforts(draft.agent, draft.model), draft.effort, (e) => { draft.effort = e; keepDraft(); });
+    const effort = effortSelect(modelEfforts(draft.agent, draft.model), draft.effort, (e) => { draft.effort = e; keepDraft(); }, draft.agent);
     o.append(model, effort);
   }));
 
@@ -1619,14 +1656,17 @@ function openDrawer(it: Item) {
     const list = models?.[agent] ?? [];
     const current = list.find((m) => m.id === it.model) ?? null;
     const fallback = defaultModel(agent) ?? null;
-    const src = models ? (agent === 'codex' ? models.codexSource : models.claudeSource) : null;
+    const src = models ? models[`${agent}Source` as const] : null;
     const modelHint = !models ? t('model.loading')
       : src === 'none' ? (agentProblem(agent) ?? t('model.listFailed', { agent: AGENT_NAME[agent] }))
       : `${tp('model.listInfo', list.length, { agent: AGENT_NAME[agent] })}${src === 'live' ? t('model.justUpdated') : ''}`;
     const modelSec = optionRow(t('model.cap'), modelHint, (o) => {
       o.append(opt(fallback ? t('common.defaultNamed', { name: fallback.name }) : t('common.default'), !it.model, null, () => { if (editable && it.model) void savePatch(it, { model: null, effort: null }); },
         t('model.defaultTip')));
+      let thirdShown = false;
       for (const m of list) {
+        // Antigravity also runs Claude and GPT models: they sit under their own heading, after the Gemini ones
+        if (agent === 'antigravity' && m.group === 'thirdParty' && !thirdShown) { thirdShown = true; o.append(el('div', 'model-group', THIRD_GROUP())); }
         o.append(opt(m.name, it.model === m.id, agent, () => {
           if (!editable || it.model === m.id) return;
           const effort = it.effort && m.efforts.includes(it.effort) ? it.effort : null;
@@ -1647,7 +1687,8 @@ function openDrawer(it: Item) {
     // effort
     const efforts = current?.efforts ?? fallback?.efforts ?? [];
     const defEffort = efforts.includes(defaultEffort) || !efforts.length ? defaultEffort : current?.defaultEffort ?? null;
-    body.append(optionRow(t('effort.cap'), t('effort.hint'), (o) => {
+    if (noEffort(agent, efforts)) body.append(optionRow(t('effort.cap'), t('effort.noneTip'), (o) => { o.append(el('span', 'muted small', t('effort.none'))); }));
+    else body.append(optionRow(t('effort.cap'), t('effort.hint'), (o) => {
       o.append(opt(defEffort ? t('common.defaultNamed', { name: EFFORT_NAME[defEffort] ?? defEffort }) : t('common.default'), !it.effort, null, () => { if (editable && it.effort) void savePatch(it, { effort: null }); }));
       for (const e of efforts) o.append(opt(EFFORT_NAME[e] ?? e, it.effort === e, agent, () => { if (editable && it.effort !== e) void savePatch(it, { effort: e }); }, e));
       if (it.effort && !efforts.includes(it.effort)) o.append(opt(t('common.fromFile', { v: it.effort }), true, agent, () => {}));
@@ -1831,7 +1872,7 @@ function defaultSettings(): Settings {
     general: { parallel: 1, keepAwake: true, autoUpdate: true },
     dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
-    agents: { codex: agentDefaults(true), claude: agentDefaults(true) },
+    agents: { codex: agentDefaults(true), claude: agentDefaults(true), antigravity: agentDefaults(true) },
     team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
     planner: { switchBelowLeft: 25 },
   };
@@ -2051,10 +2092,27 @@ function showSettings() {
         rows.append(setLine(t('settings.quota.whenLow'), '',
           choice([['wait', t('settings.quota.wait')], ['handover', t('settings.quota.handover')]] as ['wait' | 'handover', string][], c.whenLow, (v) => {
             c.whenLow = v;
-            // with two agents the fallback is simply the other one
+            // the fallback starts as the other agents in the usual order; the list below reorders them
             c.fallbackOrder = v === 'handover' ? AGENTS.filter((x) => x !== ag) : [];
             draw();
           }, true), true));
+        if (c.whenLow === 'handover') {
+          const others = AGENTS.filter((x) => x !== ag);
+          const order = [...c.fallbackOrder.filter((x) => others.includes(x)), ...others.filter((x) => !c.fallbackOrder.includes(x))];
+          const list = el('div', 'order-list');
+          order.forEach((x, i) => {
+            const item = el('div', 'order-item');
+            const move = (d: number) => {
+              const next = [...order]; [next[i], next[i + d]] = [next[i + d], next[i]];
+              c.fallbackOrder = next; draw();
+            };
+            const up = el('button', 'icon-btn', '↑'); up.title = t('settings.quota.orderUp'); up.disabled = i === 0; up.onclick = () => move(-1);
+            const down = el('button', 'icon-btn', '↓'); down.title = t('settings.quota.orderDown'); down.disabled = i === order.length - 1; down.onclick = () => move(1);
+            item.append(el('i', `dot ${x}`), el('span', 'grow', `${i + 1}. ${AGENT_NAME[x]}`), up, down);
+            list.append(item);
+          });
+          rows.append(setLine(t('settings.quota.order'), t('settings.quota.orderDesc'), list, true));
+        }
         rows.append(setLine(t('settings.quota.handoverAt'), '', numBox(c.handoverWhenLeft, 0, 100, (v) => (c.handoverWhenLeft = v), c.whenLow !== 'handover')));
         grid.append(card);
       }
@@ -2266,7 +2324,8 @@ function render(s: Snapshot) {
   const count = (a: Agent) => waiting.filter((i) => i.agentEffective === a).length;
   renderQuota($('quota-codex'), 'codex', s.quota.codex, count('codex'));
   renderQuota($('quota-claude'), 'claude', s.quota.claude, count('claude'));
-  const readAt = Math.max(s.quota.codex?.readAt ?? 0, s.quota.claude?.readAt ?? 0);
+  renderQuota($('quota-antigravity'), 'antigravity', s.quota.antigravity, count('antigravity'), s.quota.antigravityThird);
+  const readAt = Math.max(s.quota.codex?.readAt ?? 0, s.quota.claude?.readAt ?? 0, s.quota.antigravity?.readAt ?? 0);
   $('quota-age').textContent = readAt ? t('quota.updated', { when: hhmm(new Date(readAt * 1000)) }) : '';
   $('quota-age').title = t('quota.autoTip');
 
@@ -2274,6 +2333,7 @@ function render(s: Snapshot) {
   renderEvents(s.events);
   ($('btn-codex') as HTMLButtonElement).disabled = s.running || !count('codex');
   ($('btn-claude') as HTMLButtonElement).disabled = s.running || !count('claude');
+  ($('btn-antigravity') as HTMLButtonElement).disabled = s.running || !count('antigravity');
   const par = $('btn-parallel') as HTMLButtonElement;
   const runnable = waiting.filter((i) => isOn(i.agentEffective));
   par.disabled = s.running || runnable.length < 2;
@@ -2353,6 +2413,7 @@ function applyI18n() {
   }
   $('btn-codex').title = t('start.titleAgent', { agent: AGENT_NAME.codex });
   $('btn-claude').title = t('start.titleAgent', { agent: AGENT_NAME.claude });
+  $('btn-antigravity').title = t('start.titleAgent', { agent: AGENT_NAME.antigravity });
   $('pct').textContent = pctText(0);
   $('count').textContent = tp('progress.count', 0, { done: 0, total: 0 });
 }
@@ -2389,6 +2450,7 @@ async function main() {
   $('btn-start').onclick = () => showStart(null);
   $('btn-codex').onclick = () => showStart('codex');
   $('btn-claude').onclick = () => showStart('claude');
+  $('btn-antigravity').onclick = () => showStart('antigravity');
   $('btn-parallel').onclick = showParallel;
   $('btn-stop-after').onclick = () => showStop(false);
   $('btn-stop-now').onclick = () => showStop(true);

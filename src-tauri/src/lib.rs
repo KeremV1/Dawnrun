@@ -473,8 +473,17 @@ struct Translation {
     by: String,
 }
 
-/// Translates prompt text into English with a small model: Codex Luna or Claude Haiku, whichever has
-/// more of its 5-hour window left; the other one is tried when the first fails.
+/// The families of Antigravity's model list (Gemini and the small Claude/GPT pool), for slugs and small models.
+fn agy_families(qp: &QueuePaths, exe: Option<std::path::PathBuf>) -> Vec<dawnrun_core::defaults::AgyFamily> {
+    models::antigravity_models(&qp.models_antigravity, false, || exe)
+        .0
+        .into_iter()
+        .map(|m| dawnrun_core::defaults::AgyFamily { id: m.id, name: m.name, efforts: m.efforts })
+        .collect()
+}
+
+/// Translates prompt text into English with a small model: Codex Luna, Claude Haiku or a small Gemini of
+/// Antigravity, whichever has the most of its 5-hour window left; the others are tried when it fails.
 /// `mode`: "whole" (the prompt itself) or "addition" (notes to append; the job's prompt is the context).
 #[tauri::command]
 async fn translate_text(dir: String, id: Option<String>, text: String, mode: String, cache: tauri::State<'_, AgentStatusCache>) -> Result<Translation, String> {
@@ -489,11 +498,19 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
     let settings = dawnrun_core::defaults::Settings::load(&qp);
     let last = cache.0.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|(_, _, s)| s.clone());
     let usable = |name: &str| {
-        let on = if name == "codex" { settings.agents.codex.enabled } else { settings.agents.claude.enabled };
-        let st = last.as_ref().map(|s| if name == "codex" { &s.codex } else { &s.claude });
+        let on = match name {
+            "codex" => settings.agents.codex.enabled,
+            "antigravity" => settings.agents.antigravity.enabled,
+            _ => settings.agents.claude.enabled,
+        };
+        let st = last.as_ref().map(|s| match name {
+            "codex" => &s.codex,
+            "antigravity" => &s.antigravity,
+            _ => &s.claude,
+        });
         on && st.is_none_or(|s| s.signed_in != Some(false) && s.plan_ok != Some(false))
     };
-    let (use_codex, use_claude) = (usable("codex"), usable("claude"));
+    let (use_codex, use_claude, use_agy) = (usable("codex"), usable("claude"), usable("antigravity"));
     tauri::async_runtime::spawn_blocking(move || {
         let context = match (&mode, &id) {
             (translate::Mode::Addition, Some(id)) => manifest::read(&qp)
@@ -509,8 +526,13 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
         let request = translate::request(mode, &text, &context);
         let codex = agents::find_for("codex", &qp).filter(|_| use_codex);
         let claude = agents::find_for("claude", &qp).filter(|_| use_claude);
+        let agy = agents::find_for("antigravity", &qp).filter(|_| use_agy);
         let left = |q: Option<AgentQuota>| q.and_then(|q| q.five_hour.left);
-        let order = translate::pick(codex.as_ref().map(|_| left(codex_quota(&qp))), claude.as_ref().map(|_| left(claude_quota(&qp))));
+        let order = translate::pick(&[
+            ("codex", codex.as_ref().map(|_| left(codex_quota(&qp)))),
+            ("claude", claude.as_ref().map(|_| left(claude_quota(&qp)))),
+            ("antigravity", agy.as_ref().map(|_| left(quota(&qp).antigravity))),
+        ]);
         if order.is_empty() {
             return Err(t("err.translate_no_agent"));
         }
@@ -525,6 +547,14 @@ async fn translate_text(dir: String, id: Option<String>, text: String, mode: Str
                 };
                 let name = format!("Codex {}", model.split('-').map(|p| { let mut c = p.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default() }).collect::<Vec<_>>().join("-").replacen("Gpt", "GPT", 1));
                 agents::codex::ask(&Launcher::exe(codex.clone().expect("found")), &model, Some("low"), &qp.data, &request, timeout).map(|t| (t, name))
+            } else if agent == "antigravity" {
+                let fams = agy_families(&qp, agy.clone());
+                let Some((slug, name)) = translate::antigravity_small_model(&fams) else {
+                    errors.push(t("err.gemini_missing"));
+                    continue;
+                };
+                let system = "You are a precise translator for prompts given to AI coding agents. Reply with the translation only.";
+                agents::antigravity::ask(&Launcher::exe(agy.clone().expect("found")), Some(&slug), system, &request, timeout).map(|t| (t, name))
             } else {
                 let system = "You are a precise translator for prompts given to AI coding agents. Reply with the translation only.";
                 agents::claude::ask(&Launcher::exe(claude.clone().expect("found")), "haiku", None, system, &request, timeout).map(|t| (t, "Claude Haiku".to_string()))
@@ -574,8 +604,9 @@ struct Planner {
 }
 
 /// "Prompttan ekip öner": the chosen planner (default Claude's newest Sonnet, medium) reads the prompt and
-/// proposes the lead and teammates. The second opinion is always the other agent's default planner (Codex's
-/// newest Sol or Claude's newest Sonnet, medium); with `second` it is asked at the same time, otherwise it
+/// proposes the lead and teammates. The planner may be any of the three agents. The second opinion is the
+/// default planner (medium) of the next available agent in the order Claude, Codex, Antigravity, skipping the
+/// planner's own; with `second` it is asked at the same time, otherwise it
 /// stands in when the planner is missing, has less than 25 % of its 5-hour window left, or fails.
 /// `id` = a queued job (its prompt and attachments are read); otherwise `prompt` and `attachments` come
 /// from the new-job panel.
@@ -605,8 +636,19 @@ async fn suggest_team(dir: String, id: Option<String>, prompt: Option<String>, a
         let claude_exe = agents::find_for("claude", &qp);
         let codex = if codex_exe.is_some() { brief(models::codex_models(&qp.models, false, || codex_exe.clone()).0) } else { vec![] };
         let claude = if claude_exe.is_some() { brief(models::claude_models(&qp.data.join("models-claude.json"), false, || claude_exe.clone()).0) } else { vec![] };
-        let list_of = |agent: &str| if agent == "codex" { &codex } else { &claude };
-        let request = ts::request(&prompt, &attachments, &codex, &claude);
+        let agy_exe = agents::find_for("antigravity", &qp);
+        let agy_fams = if agy_exe.is_some() { agy_families(&qp, agy_exe.clone()) } else { vec![] };
+        // The suggesting model sees Antigravity's families with their efforts (Gemini first, as listed).
+        let antigravity: Vec<ModelBrief> = agy_fams
+            .iter()
+            .map(|f| ModelBrief { id: f.id.clone(), name: f.name.clone(), description: String::new(), efforts: f.efforts.clone(), default_effort: None })
+            .collect();
+        let list_of = |agent: &str| match agent {
+            "codex" => &codex,
+            "antigravity" => &antigravity,
+            _ => &claude,
+        };
+        let request = ts::request(&prompt, &attachments, &codex, &claude, &antigravity);
 
         // The planner, and the other agent's default planner (second opinion / stand-in).
         let make = |agent: &str, model: Option<String>, effort: Option<&str>| -> Option<Lead> {
@@ -616,21 +658,37 @@ async fn suggest_team(dir: String, id: Option<String>, prompt: Option<String>, a
                 .or_else(|| ts::default_planner(agent, list.iter().map(|m| m.id.as_str())))?;
             Some(Lead { agent: agent.to_string(), effort: ts::planner_effort(&model, effort, list), model: Some(model) })
         };
-        let exe_of = |agent: &str| if agent == "codex" { codex_exe.clone() } else { claude_exe.clone() };
+        let exe_of = |agent: &str| match agent {
+            "codex" => codex_exe.clone(),
+            "antigravity" => agy_exe.clone(),
+            _ => claude_exe.clone(),
+        };
         let left_over = |agent: &str, min: f64| {
-            let q = if agent == "codex" { codex_quota(&qp) } else { claude_quota(&qp) };
+            let q = match agent {
+                "codex" => codex_quota(&qp),
+                "antigravity" => quota(&qp).antigravity,
+                _ => claude_quota(&qp),
+            };
             q.and_then(|q| q.five_hour.left).is_none_or(|l| l > min)
         };
         // Ayarlar: planner.switchBelowLeft (default 25).
         let switch_below = dawnrun_core::defaults::Settings::load(&qp).planner.switch_below_left;
         let p = planner.unwrap_or(Planner { agent: "claude".into(), model: None, effort: None });
-        let main_agent = if p.agent == "codex" { "codex" } else { "claude" };
-        let other_agent = if main_agent == "codex" { "claude" } else { "codex" };
+        let main_agent = match p.agent.as_str() {
+            "codex" => "codex",
+            "antigravity" => "antigravity",
+            _ => "claude",
+        };
         let main = make(main_agent, p.model.clone(), p.effort.as_deref()).filter(|_| exe_of(main_agent).is_some());
-        let other = make(other_agent, None, Some("medium")).filter(|_| exe_of(other_agent).is_some());
+        // Second opinion / stand-in: the next agent in the order Claude, Codex, Antigravity that is not the
+        // planner's own, is installed, has a default planner and has more than 1 % of its 5-hour window left.
+        let other = ["claude", "codex", "antigravity"]
+            .into_iter()
+            .filter(|a| *a != main_agent)
+            .find_map(|a| make(a, None, Some("medium")).filter(|_| exe_of(a).is_some() && left_over(a, 1.0)));
         let main_ok = main.is_some() && left_over(main_agent, switch_below);
         let main_last = main.is_some() && left_over(main_agent, 1.0);
-        let other_ok = other.is_some() && left_over(other_agent, 1.0);
+        let other_ok = other.is_some();
         // first round (asked at the same time), then what to try if every answer of it failed
         let (order, fallback): (Vec<Lead>, Option<Lead>) = match (main_ok, other_ok) {
             (true, true) if second => (vec![main.clone().expect("ok"), other.clone().expect("ok")], None),
@@ -644,14 +702,17 @@ async fn suggest_team(dir: String, id: Option<String>, prompt: Option<String>, a
         let ask = |by: &Lead| -> Result<TeamPick, String> {
             let model = by.model.clone().unwrap_or_default();
             let exe = exe_of(&by.agent).ok_or_else(|| t("err.agent_not_found"))?;
+            let system = "You plan teams of AI coding agents. You know the listed models only from the given list. Reply with one JSON object only.";
             let reply = if by.agent == "claude" {
-                let system = "You plan teams of AI coding agents. You know the listed models only from the given list. Reply with one JSON object only.";
                 agents::claude::ask(&Launcher::exe(exe), &model, by.effort.as_deref(), system, &request, timeout)
+            } else if by.agent == "antigravity" {
+                let (slug, _) = dawnrun_core::defaults::antigravity_slug(&agy_fams, &model, by.effort.as_deref());
+                agents::antigravity::ask(&Launcher::exe(exe), Some(&slug), system, &request, timeout)
             } else {
                 agents::codex::ask(&Launcher::exe(exe), &model, by.effort.as_deref(), &qp.data, &request, timeout)
             };
             let text = reply.map_err(|e| format!("{}: {e}", by.agent))?;
-            ts::parse(&text, &codex, &claude)
+            ts::parse(&text, &codex, &claude, &antigravity)
                 .map(|suggestion| TeamPick { suggestion, by: by.clone() })
                 .map_err(|e| format!("{}: {e}", by.agent))
         };

@@ -5,8 +5,11 @@
 //! - **Addition:** a short note the user wants to add is translated and appended below the prompt
 //!   as its own block, so the original text stays as it was.
 //!
-//! A small model does the work (Codex Luna or Claude Haiku, whichever has more quota left). This module
+//! A small model does the work (Codex Luna, Claude Haiku or a small Gemini of Antigravity, whichever has
+//! the most quota left). This module
 //! holds the pure parts: the instruction text, cleaning the reply, the appended block, and picking the agent.
+
+use crate::defaults::{antigravity_default_family, antigravity_slug, AgyFamily};
 
 /// What is being translated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,20 +104,14 @@ pub fn append(prompt: &str, block: &str) -> String {
     s
 }
 
-/// Which agent translates: the one with more of its 5-hour window left. `None` for an agent means it
-/// is not installed; an unknown quota counts as 50 % left. An agent at or below 1 % left is skipped.
-/// Returns the agents in the order to try.
-pub fn pick(codex_left: Option<Option<f64>>, claude_left: Option<Option<f64>>) -> Vec<&'static str> {
-    let score = |l: Option<f64>| l.unwrap_or(50.0);
-    let mut c: Vec<(&'static str, f64)> = Vec::new();
-    if let Some(l) = codex_left {
-        c.push(("codex", score(l)));
-    }
-    if let Some(l) = claude_left {
-        c.push(("claude", score(l)));
-    }
+/// Which agent translates: the one with more of its 5-hour window left. Candidates are given in a fixed
+/// order (`name`, left): `None` means the agent is not available; `Some(None)` is an unknown quota, which
+/// counts as 50 % left. An agent at or below 1 % left is skipped. Ties go to Claude Haiku (no Codex window
+/// to start), then keep the given order. Returns the agent names in the order to try.
+pub fn pick(candidates: &[(&'static str, Option<Option<f64>>)]) -> Vec<&'static str> {
+    let mut c: Vec<(&'static str, f64)> = candidates.iter().filter_map(|(name, left)| left.map(|l| (*name, l.unwrap_or(50.0)))).collect();
     c.retain(|(_, s)| *s > 1.0);
-    // ties go to Claude Haiku (no Codex window to start)
+    // stable sort: equal scores keep the given order after Claude
     c.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| (a.0 != "claude").cmp(&(b.0 != "claude"))));
     c.into_iter().map(|(a, _)| a).collect()
 }
@@ -122,6 +119,35 @@ pub fn pick(codex_left: Option<Option<f64>>, claude_left: Option<Option<f64>>) -
 /// The small model to use from a Codex model list (newest first): the first "luna" model.
 pub fn codex_small_model<'a>(ids: impl IntoIterator<Item = &'a str>) -> Option<String> {
     ids.into_iter().find(|id| id.to_lowercase().contains("luna")).map(str::to_string)
+}
+
+/// The cheap Gemini family for Antigravity: one whose id contains "flash" or "lite" when there is one,
+/// else the default Gemini family. Never an Orchestrator or a Claude/GPT model.
+pub fn antigravity_small_family(fams: &[AgyFamily]) -> Option<AgyFamily> {
+    let gemini = |f: &&AgyFamily| f.id.starts_with("gemini-") && !f.id.contains("orchestrator") && !f.efforts.is_empty();
+    fams.iter()
+        .filter(gemini)
+        .find(|f| {
+            let id = f.id.to_lowercase();
+            id.contains("flash") || id.contains("lite")
+        })
+        .cloned()
+        .or_else(|| antigravity_default_family(fams).and_then(|id| fams.iter().find(|f| f.id == id).cloned()))
+}
+
+/// The slug and the display name ("Antigravity Gemini 4 Neon (Low)") to translate with, at the lowest effort.
+pub fn antigravity_small_model(fams: &[AgyFamily]) -> Option<(String, String)> {
+    let f = antigravity_small_family(fams)?;
+    let (slug, effort) = antigravity_slug(fams, &f.id, Some("low"));
+    let name = match effort {
+        Some(e) => {
+            let mut c = e.chars();
+            let cap: String = c.next().map(|x| x.to_uppercase().chain(c).collect()).unwrap_or_default();
+            format!("Antigravity {} ({cap})", f.name)
+        }
+        None => format!("Antigravity {}", f.name),
+    };
+    Some((slug, name))
 }
 
 #[cfg(test)]
@@ -166,13 +192,39 @@ mod tests {
 
     #[test]
     fn pick_prefers_more_quota_left() {
-        assert_eq!(pick(Some(Some(80.0)), Some(Some(20.0))), vec!["codex", "claude"]);
-        assert_eq!(pick(Some(Some(10.0)), Some(Some(60.0))), vec!["claude", "codex"]);
-        assert_eq!(pick(Some(Some(50.0)), Some(Some(50.0))), vec!["claude", "codex"]);
-        assert_eq!(pick(None, Some(Some(5.0))), vec!["claude"]);
-        assert_eq!(pick(Some(Some(0.5)), Some(Some(30.0))), vec!["claude"]);
-        assert_eq!(pick(Some(None), None), vec!["codex"]);
-        assert!(pick(None, None).is_empty());
+        let p = |cx, cl, ag| pick(&[("codex", cx), ("claude", cl), ("antigravity", ag)]);
+        assert_eq!(p(Some(Some(80.0)), Some(Some(20.0)), None), vec!["codex", "claude"]);
+        assert_eq!(p(Some(Some(10.0)), Some(Some(60.0)), None), vec!["claude", "codex"]);
+        assert_eq!(p(Some(Some(50.0)), Some(Some(50.0)), None), vec!["claude", "codex"]);
+        assert_eq!(p(None, Some(Some(5.0)), None), vec!["claude"]);
+        assert_eq!(p(Some(Some(0.5)), Some(Some(30.0)), None), vec!["claude"]);
+        assert_eq!(p(Some(None), None, None), vec!["codex"]);
+        assert!(p(None, None, None).is_empty());
+        // three candidates
+        assert_eq!(p(Some(Some(40.0)), Some(Some(30.0)), Some(Some(90.0))), vec!["antigravity", "codex", "claude"]);
+        assert_eq!(p(Some(Some(50.0)), Some(Some(50.0)), Some(Some(50.0))), vec!["claude", "codex", "antigravity"]);
+        assert_eq!(p(Some(Some(70.0)), None, Some(Some(70.0))), vec!["codex", "antigravity"]);
+        assert_eq!(p(None, None, Some(Some(1.0))), Vec::<&str>::new());
+    }
+
+    fn fam(id: &str, name: &str, efforts: &[&str]) -> AgyFamily {
+        AgyFamily { id: id.into(), name: name.into(), efforts: efforts.iter().map(|e| e.to_string()).collect() }
+    }
+
+    #[test]
+    fn antigravity_small_model_is_cheapest_gemini_at_low() {
+        let fams = vec![
+            fam("claude-opus-5-5", "Claude Opus 5.5", &["low", "high"]),
+            fam("gemini-4-orchestrator-neon", "Orchestrator (Neon)", &[]),
+            fam("gemini-4-neon", "Gemini 4 Neon", &["low", "medium", "high"]),
+            fam("gemini-4-hydrogen", "Gemini 4 Hydrogen", &["medium", "high"]),
+        ];
+        assert_eq!(antigravity_small_model(&fams), Some(("gemini-4-neon-low".into(), "Antigravity Gemini 4 Neon (Low)".into())));
+        let mut with_flash = fams.clone();
+        with_flash.push(fam("gemini-4-flash", "Gemini 4 Flash", &["low", "high"]));
+        assert_eq!(antigravity_small_model(&with_flash).map(|x| x.0), Some("gemini-4-flash-low".into()));
+        let only_third = vec![fam("claude-opus-5-5", "Claude Opus 5.5", &["low"])];
+        assert_eq!(antigravity_small_model(&only_third), None);
     }
 
     #[test]

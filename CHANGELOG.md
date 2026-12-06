@@ -6,6 +6,26 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0]
+
+### Added
+
+- **Antigravity** as a third agent, on equal terms with Codex and Claude: run jobs on it, lead a team
+  with it, or give it teammate roles. Dawnrun runs the Antigravity CLI (`agy`) in headless mode.
+- Antigravity's quota is read for free (`agy usage`) and shown in the quota card: its Gemini models,
+  and below them, smaller, its separate pool for Claude and GPT models.
+- Antigravity's models in the job panel: Gemini models with their efforts, then the Claude and GPT
+  models it offers.
+- Hand-over order: when an agent runs low, its waiting jobs go to the first agent in your order that
+  is on, installed and has quota.
+
+### Changed
+
+- Quota waits are tracked per pool, so a job on Antigravity's Claude models never waits for its Gemini
+  pool and the other way round.
+- Translation into English and "Suggest a team" can use Antigravity too; the team suggester knows that
+  Codex and Gemini can make images and that Gemini can watch video and listen to audio.
+
 ## [0.5.3]
 
 ### Added
