@@ -1,5 +1,5 @@
 //! Is an agent installed, which version, signed in? Free checks only: `--version`, `login status` /
-//! `auth status`. Never a prompt, never a turn, no quota.
+//! `auth status` / `usage --json`. Never a prompt, never a turn, no quota.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -15,6 +15,8 @@ use crate::queue::Agent;
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// `agy usage` asks the server; give it a little longer.
+const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the window shows for one agent.
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
@@ -125,6 +127,20 @@ fn claude_signed_in(o: &Output) -> Option<bool> {
 
 /// Plan from `claude auth status` JSON: (plan, planOk). Claude Code needs a paid plan (Pro, Max, Team,
 /// Enterprise) or API billing; a Claude.ai account without one cannot run jobs.
+/// `agy usage --json`: a SUCCESS answer means signed in with a plan that has quota; agy asking for a sign-in
+/// means signed out. agy does not name the plan.
+fn antigravity_signed_in(o: &Output) -> Option<bool> {
+    let v = o.text.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok());
+    if v.as_ref().and_then(|v| v.get("status")).and_then(|s| s.as_str()) == Some("SUCCESS") {
+        return Some(true);
+    }
+    let low = o.text.to_lowercase();
+    if low.contains("authentication required") || low.contains("not signed in") || low.contains("sign in") || low.contains("login") {
+        return Some(false);
+    }
+    None
+}
+
 fn claude_plan(o: &Output) -> (Option<String>, Option<bool>) {
     let parse = || -> Option<serde_json::Value> {
         let start = o.text.find('{')?;
@@ -227,6 +243,10 @@ pub fn probe(agent: Agent, launcher: &Launcher) -> Probe {
                 let signed_in = o.as_ref().and_then(claude_signed_in).or_else(claude_credentials_hint);
                 let (plan, plan_ok) = o.as_ref().map(claude_plan).unwrap_or((None, None));
                 (signed_in, plan, plan_ok)
+            }
+            Agent::Antigravity => {
+                let signed_in = run(launcher, &["usage", "--json"], USAGE_TIMEOUT).and_then(|o| antigravity_signed_in(&o));
+                (signed_in, None, signed_in.filter(|s| *s))
             }
         });
         let (signed_in, plan, plan_ok) = login.join().ok().unwrap_or((None, None, None));

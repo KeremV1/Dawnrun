@@ -1,9 +1,12 @@
 //! Queue engine: parallel slots, per-agent quota decisions, handover, teammates, stops.
 //!
 //! [`run_engine`] blocks until the queue ends or a stop flag is honoured. Each job runs
-//! `agents::codex::run` / `agents::claude::run` on its own thread; the engine loop applies the outcomes
-//! to the manifest, starts new jobs (parallel slots, one working folder per job, per-agent quota waits)
-//! and keeps `İLERLEME.json` (the board) and `DURUM.md` up to date.
+//! `agents::codex::run` / `agents::claude::run` / `agents::antigravity::run` on its own thread; the engine loop
+//! applies the outcomes to the manifest, starts new jobs (parallel slots, one working folder per job, quota
+//! waits per [`Lane`]) and keeps the board (`progress.json`) and `STATUS.md` up to date.
+//!
+//! Quota is tracked per lane, not per agent: Antigravity has two pools (its Gemini models and the Claude
+//! models it runs), so a job's lane is its agent plus, for Antigravity, the pool of its model.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -32,54 +35,107 @@ use crate::team;
 pub enum Agent {
     Codex,
     Claude,
+    Antigravity,
 }
 
 impl Agent {
+    /// Every agent, in the order the window shows them and handover tries them.
+    pub const ALL: [Agent; 3] = [Agent::Codex, Agent::Claude, Agent::Antigravity];
+
     pub fn name(self) -> &'static str {
         match self {
             Agent::Codex => "Codex",
             Agent::Claude => "Claude",
+            Agent::Antigravity => "Antigravity",
+        }
+    }
+    pub(crate) fn idx(self) -> usize {
+        self as usize
+    }
+    /// The settings / manifest name ("codex" | "claude" | "antigravity").
+    pub fn key(self) -> &'static str {
+        match self {
+            Agent::Codex => "codex",
+            Agent::Claude => "claude",
+            Agent::Antigravity => "antigravity",
+        }
+    }
+    /// A settings / manifest / command-line name; `agy` is Antigravity's program name.
+    pub fn parse(name: &str) -> Option<Agent> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "codex" => Some(Agent::Codex),
+            "claude" => Some(Agent::Claude),
+            "antigravity" | "agy" => Some(Agent::Antigravity),
+            _ => None,
+        }
+    }
+    /// The item's agent; no agent named = Codex.
+    pub fn of(item: &Item) -> Agent {
+        item.agent.as_deref().and_then(Agent::parse).unwrap_or(Agent::Codex)
+    }
+    /// The settings name of the item's agent.
+    fn of_name(item: &Item) -> &'static str {
+        Agent::of(item).key()
+    }
+    /// False for an agent name the queue cannot drive (e.g. a hand-edited manifest): such a job waits instead of
+    /// running on Codex. No agent named = Codex.
+    fn supported(item: &Item) -> bool {
+        match item.agent.as_deref().map(str::trim) {
+            None | Some("") => true,
+            Some(a) => Agent::parse(a).is_some(),
+        }
+    }
+}
+
+/// A quota lane: an agent, and for Antigravity the pool its model draws from. Waits and weekly stops are per lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Codex,
+    Claude,
+    /// Antigravity's Gemini models (and its default model).
+    AntigravityGemini,
+    /// The Claude and GPT models Antigravity runs (its "Claude and GPT models" pool).
+    AntigravityThird,
+}
+
+impl Lane {
+    pub const ALL: [Lane; 4] = [Lane::Codex, Lane::Claude, Lane::AntigravityGemini, Lane::AntigravityThird];
+
+    /// The lane of a job on `agent` running `model` (a family, a slug or none).
+    pub fn of(agent: Agent, model: Option<&str>) -> Lane {
+        match agent {
+            Agent::Codex => Lane::Codex,
+            Agent::Claude => Lane::Claude,
+            Agent::Antigravity => match agents::antigravity::pool_of(model) {
+                agents::antigravity::Pool::Gemini => Lane::AntigravityGemini,
+                agents::antigravity::Pool::ThirdParty => Lane::AntigravityThird,
+            },
+        }
+    }
+    pub fn agent(self) -> Agent {
+        match self {
+            Lane::Codex => Agent::Codex,
+            Lane::Claude => Agent::Claude,
+            Lane::AntigravityGemini | Lane::AntigravityThird => Agent::Antigravity,
         }
     }
     fn idx(self) -> usize {
         self as usize
     }
-    /// The settings / manifest name ("codex" | "claude").
-    fn key(self) -> &'static str {
+    /// The file this lane's limits are kept in (runners write it, the window and teammates read it).
+    pub fn limits_file(self, qp: &QueuePaths) -> PathBuf {
         match self {
-            Agent::Codex => "codex",
-            Agent::Claude => "claude",
+            Lane::Codex => qp.data.join("quota-codex.json"),
+            Lane::Claude => qp.claude_limits.clone(),
+            Lane::AntigravityGemini => qp.antigravity_gemini_limits.clone(),
+            Lane::AntigravityThird => qp.antigravity_third_limits.clone(),
         }
     }
-    fn other(self) -> Agent {
+    /// The name in events: the agent, and for Antigravity's second pool "Antigravity (Claude & GPT)".
+    pub fn name(self) -> &'static str {
         match self {
-            Agent::Codex => Agent::Claude,
-            Agent::Claude => Agent::Codex,
-        }
-    }
-    fn parse(name: &str) -> Option<Agent> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "codex" => Some(Agent::Codex),
-            "claude" => Some(Agent::Claude),
-            _ => None,
-        }
-    }
-    fn of(item: &Item) -> Agent {
-        match item.agent.as_deref() {
-            Some(a) if a.trim().eq_ignore_ascii_case("claude") => Agent::Claude,
-            _ => Agent::Codex,
-        }
-    }
-    /// False for an agent name the queue cannot drive (e.g. a hand-edited manifest): such a job waits instead of
-    /// running on Codex. No agent named = Codex.
-    /// The settings name of the item's agent ("codex" or "claude").
-    fn of_name(item: &Item) -> &'static str {
-        Agent::of(item).key()
-    }
-    fn supported(item: &Item) -> bool {
-        match item.agent.as_deref().map(str::trim) {
-            None | Some("") => true,
-            Some(a) => a.eq_ignore_ascii_case("codex") || a.eq_ignore_ascii_case("claude"),
+            Lane::AntigravityThird => "Antigravity (Claude & GPT)",
+            l => l.agent().name(),
         }
     }
 }
@@ -92,17 +148,27 @@ pub enum AgentFilter {
     All,
     Codex,
     Claude,
+    Antigravity,
 }
 
 impl AgentFilter {
     fn allows(self, a: Agent) -> bool {
-        matches!((self, a), (AgentFilter::All, _) | (AgentFilter::Codex, Agent::Codex) | (AgentFilter::Claude, Agent::Claude))
+        match self {
+            AgentFilter::All => true,
+            AgentFilter::Codex => a == Agent::Codex,
+            AgentFilter::Claude => a == Agent::Claude,
+            AgentFilter::Antigravity => a == Agent::Antigravity,
+        }
     }
 }
 
 /// Where the engine reads the usage limits of an agent. `None` = unreadable (the engine then just goes).
 pub trait QuotaSource {
     fn limits(&mut self, agent: Agent) -> Option<Limits>;
+    /// The limits of one lane. Antigravity's two pools differ; by default a lane reads its agent's limits.
+    fn limits_for(&mut self, lane: Lane) -> Option<Limits> {
+        self.limits(lane.agent())
+    }
 }
 
 /// A source that never knows anything (the default; always GO).
@@ -117,10 +183,12 @@ impl QuotaSource for NoQuota {
 /// The real source. Codex: `account/rateLimits/read` (free), cached 30 s, written to `quota-codex.json`.
 /// Claude: `quota-claude.json` when written less than 10 minutes ago (running jobs refresh it),
 /// otherwise one haiku probe (never more than one per 10 minutes).
+/// Antigravity: `agy usage --json` (free, both pools at once), cached 30 s, written to `quota-antigravity-*.json`.
 pub struct LiveQuota {
     qp: QueuePaths,
     codex: Option<(Instant, Option<Limits>)>,
     claude_probe: Option<Instant>,
+    antigravity: Option<(Instant, Option<agents::antigravity::Pools>)>,
 }
 
 const CLAUDE_FRESH: Duration = Duration::from_secs(600);
@@ -147,7 +215,7 @@ const CODEX_CACHE: Duration = Duration::from_secs(30);
 
 impl LiveQuota {
     pub fn new(qp: QueuePaths) -> Self {
-        LiveQuota { qp, codex: None, claude_probe: None }
+        LiveQuota { qp, codex: None, claude_probe: None, antigravity: None }
     }
 
     fn read_file(path: &Path) -> Option<Limits> {
@@ -157,6 +225,31 @@ impl LiveQuota {
 
     fn file_age(path: &Path) -> Option<Duration> {
         std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()
+    }
+
+    /// Both Antigravity pools, read at most every 30 s; each pool is also written to its file.
+    fn antigravity_pools(&mut self) -> Option<agents::antigravity::Pools> {
+        if let Some((at, p)) = &self.antigravity {
+            if at.elapsed() < CODEX_CACHE {
+                return p.clone();
+            }
+        }
+        let p = agents::find_for("antigravity", &self.qp).and_then(|exe| agents::antigravity::read_usage(&Launcher::exe(exe)));
+        if let Some(p) = &p {
+            write_antigravity_pools(&self.qp, p);
+        }
+        self.antigravity = Some((Instant::now(), p.clone()));
+        p
+    }
+}
+
+/// Writes each Antigravity pool to its quota file (a pool agy did not report keeps its old file).
+pub fn write_antigravity_pools(qp: &QueuePaths, p: &agents::antigravity::Pools) {
+    if let Some(l) = &p.gemini {
+        let _ = agents::write_json_atomic(&qp.antigravity_gemini_limits, l);
+    }
+    if let Some(l) = &p.third_party {
+        let _ = agents::write_json_atomic(&qp.antigravity_third_limits, l);
     }
 }
 
@@ -194,6 +287,21 @@ impl QuotaSource for LiveQuota {
                     None => Self::read_file(file),
                 }
             }
+            Agent::Antigravity => self.limits_for(Lane::AntigravityGemini),
+        }
+    }
+
+    fn limits_for(&mut self, lane: Lane) -> Option<Limits> {
+        match lane {
+            Lane::AntigravityGemini => {
+                let p = self.antigravity_pools();
+                p.and_then(|p| p.gemini).or_else(|| Self::read_file(&self.qp.antigravity_gemini_limits))
+            }
+            Lane::AntigravityThird => {
+                let p = self.antigravity_pools();
+                p.and_then(|p| p.third_party).or_else(|| Self::read_file(&self.qp.antigravity_third_limits))
+            }
+            l => self.limits(l.agent()),
         }
     }
 }
@@ -209,6 +317,8 @@ pub struct EngineOptions {
     pub codex: Option<Launcher>,
     /// None = found through `agents::locate` (Settings path first).
     pub claude: Option<Launcher>,
+    /// None = found through `agents::locate` (Settings path first).
+    pub antigravity: Option<Launcher>,
     pub quota: Box<dyn QuotaSource + Send>,
     /// Loop sleep.
     pub tick: Duration,
@@ -227,6 +337,7 @@ impl Default for EngineOptions {
             max_fails: 3,
             codex: None,
             claude: None,
+            antigravity: None,
             quota: Box::new(NoQuota),
             tick: Duration::from_secs(2),
             keep_awake: true,
@@ -340,7 +451,7 @@ const HANDOVER_TEXT: &str = "DAWNRUN HANDOVER: another agent ({from}) already wo
 Check the current state of the files first and continue from there; do not redo finished work. If .dawnrun/handover.md exists in \
 the working folder, read it first: it says what is done and what is left.\n\n";
 
-/// Efforts both agents take; another effort is dropped when a job moves to the other agent.
+/// Efforts every agent takes; another effort is dropped when a job moves to another agent.
 const COMMON_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 const BOARD_EVENTS: usize = 100;
@@ -350,6 +461,7 @@ const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 struct Active {
     id: String,
     agent: Agent,
+    lane: Lane,
     title: String,
     /// Lower-cased working folder, for the "one job per folder" rule.
     cwd: String,
@@ -394,15 +506,17 @@ struct Engine<'a> {
     max_fails: u32,
     quota: Box<dyn QuotaSource + Send>,
     tick: Duration,
-    launchers: [Option<Launcher>; 2],
-    resolved: [bool; 2],
+    /// Per agent ([`Agent::idx`]).
+    launchers: [Option<Launcher>; 3],
+    resolved: [bool; 3],
+    unavailable: [bool; 3],
     events: VecDeque<Ev>,
     note: String,
     active: Vec<Active>,
-    wait_until: [Option<DateTime<Local>>; 2],
-    noted: [bool; 2],
-    stopped_agent: [bool; 2],
-    unavailable: [bool; 2],
+    /// Per quota lane ([`Lane`]).
+    wait_until: [Option<DateTime<Local>>; 4],
+    noted: [bool; 4],
+    stopped_lane: [bool; 4],
     /// Last Claude plan check: when, and whether the account has no usable plan.
     claude_plan: Option<(Instant, bool)>,
     board_at: Instant,
@@ -442,14 +556,11 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
     .map_err(std::io::Error::other)?;
 
     requeue_orphan_requests(qp);
-    let member_launchers = (opts.codex.clone(), opts.claude.clone());
+    let member_launchers = [opts.codex.clone(), opts.claude.clone(), opts.antigravity.clone()];
     let launcher_qp = qp.clone();
     let launcher_for: team::LauncherFor = Box::new(move |a: &str| {
-        if a.eq_ignore_ascii_case("claude") {
-            member_launchers.1.clone().or_else(|| agents::find_for("claude", &launcher_qp).map(Launcher::exe))
-        } else {
-            member_launchers.0.clone().or_else(|| agents::find_for("codex", &launcher_qp).map(Launcher::exe))
-        }
+        let agent = Agent::parse(a).unwrap_or(Agent::Codex);
+        member_launchers[agent.idx()].clone().or_else(|| agents::find_for(agent.key(), &launcher_qp).map(Launcher::exe))
     });
     let mut e = Engine {
         members: team::Members::new(qp.clone(), launcher_for),
@@ -460,15 +571,15 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
         max_fails: opts.max_fails.max(1),
         quota: opts.quota,
         tick: opts.tick,
-        launchers: [opts.codex, opts.claude],
-        resolved: [false; 2],
+        launchers: [opts.codex, opts.claude, opts.antigravity],
+        resolved: [false; 3],
+        unavailable: [false; 3],
         events: VecDeque::new(),
         note: String::new(),
         active: Vec::new(),
-        wait_until: [None; 2],
-        noted: [false; 2],
-        stopped_agent: [false; 2],
-        unavailable: [false; 2],
+        wait_until: [None; 4],
+        noted: [false; 4],
+        stopped_lane: [false; 4],
         claude_plan: None,
         board_at: Instant::now(),
         summary: EngineSummary::default(),
@@ -477,7 +588,7 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
         settings: Settings::load(qp),
     };
     // A launcher given by the caller counts as resolved; otherwise it is looked up on first use.
-    e.resolved = [e.launchers[0].is_some(), e.launchers[1].is_some()];
+    e.resolved = [e.launchers[0].is_some(), e.launchers[1].is_some(), e.launchers[2].is_some()];
 
     crate::i18n::set_from_setting(&e.settings.appearance.language);
     let _awake = opts.keep_awake.then(KeepAwake::start);
@@ -618,21 +729,20 @@ impl Engine<'_> {
         let (events, pos) = team::read_events(self.qp, self.team_pos);
         self.team_pos = pos;
         for e in events {
-            let a = if e.agent.eq_ignore_ascii_case("claude") { Agent::Claude } else { Agent::Codex };
+            let a = Agent::parse(&e.agent).unwrap_or(Agent::Codex);
             self.log(Some(a), e.text);
         }
     }
 
     fn main_loop(&mut self) {
         loop {
-            let before = [self.settings.agents.codex.path.clone(), self.settings.agents.claude.path.clone()];
+            let before = Agent::ALL.map(|a| self.settings.agents.get(a).path.clone());
             self.settings = Settings::load(self.qp);
             // A changed program path in Settings is picked up without restarting the queue.
-            for (i, old) in before.iter().enumerate() {
-                let new = if i == 0 { &self.settings.agents.codex.path } else { &self.settings.agents.claude.path };
-                if old != new {
-                    self.resolved[i] = false;
-                    self.unavailable[i] = false;
+            for a in Agent::ALL {
+                if before[a.idx()] != self.settings.agents.get(a).path {
+                    self.resolved[a.idx()] = false;
+                    self.unavailable[a.idx()] = false;
                 }
             }
             crate::i18n::set_from_setting(&self.settings.appearance.language);
@@ -656,8 +766,8 @@ impl Engine<'_> {
                     .filter(|it| {
                         it.state == State::Waiting && self.matches(it) && {
                             let a = Agent::of(it);
-                            let blocked = |x: Agent| self.stopped_agent[x.idx()] || self.unavailable[x.idx()];
-                            !blocked(a) || self.fallback_for(it, a).is_some_and(|b| !blocked(b))
+                            !self.blocked(Lane::of(a, it.model.as_deref()))
+                                || self.fallbacks_for(it, a).into_iter().any(|b| !self.blocked(Lane::of(b, None)))
                         }
                     })
                     .cloned()
@@ -692,11 +802,11 @@ impl Engine<'_> {
             t("queue.note_stopping_after")
         } else {
             let now = Local::now();
-            let parts: Vec<String> = [Agent::Codex, Agent::Claude]
+            let parts: Vec<String> = Lane::ALL
                 .into_iter()
-                .filter_map(|a| {
-                    let t = self.wait_until[a.idx()].filter(|t| *t > now)?;
-                    Some(tf("queue.note_quota_wait", &[("agent", a.name()), ("time", &t.format("%H:%M").to_string())]))
+                .filter_map(|l| {
+                    let t = self.wait_until[l.idx()].filter(|t| *t > now)?;
+                    Some(tf("queue.note_quota_wait", &[("agent", l.name()), ("time", &t.format("%H:%M").to_string())]))
                 })
                 .collect();
             parts.join(" · ")
@@ -707,17 +817,23 @@ impl Engine<'_> {
         }
     }
 
-    /// Whether agent `a` can take a job now (quota, weekly stop, installed). Also returns its quota reading.
-    fn gate(&mut self, a: Agent, now: DateTime<Local>) -> (Gate, Option<Limits>) {
+    /// The lane is stopped for the week or its agent is not installed.
+    fn blocked(&self, l: Lane) -> bool {
+        self.stopped_lane[l.idx()] || self.unavailable[l.agent().idx()]
+    }
+
+    /// Whether lane `l` can take a job now (quota, weekly stop, installed). Also returns its quota reading.
+    fn gate(&mut self, l: Lane, now: DateTime<Local>) -> (Gate, Option<Limits>) {
+        let a = l.agent();
         let i = a.idx();
-        if self.stopped_agent[i] || self.unavailable[i] {
+        if self.blocked(l) {
             return (Gate::Skip, None);
         }
-        if let Some(t) = self.wait_until[i] {
+        if let Some(t) = self.wait_until[l.idx()] {
             if now < t {
                 return (Gate::Skip, None);
             }
-            self.wait_until[i] = None;
+            self.wait_until[l.idx()] = None;
         }
         let Some(launcher) = self.launcher(a) else {
             self.unavailable[i] = true;
@@ -745,11 +861,11 @@ impl Engine<'_> {
                 return (Gate::Skip, None);
             }
         }
-        let same = self.active.iter().filter(|x| x.agent == a).count();
+        let same = self.active.iter().filter(|x| x.lane == l).count();
         // 5-hour wait point: the agent's minLeft5h, raised with each job of it already running (cap 60).
         let cfg = self.settings.agent(a.key()).cloned().unwrap_or_default();
         let threshold = if cfg.min_left_5h > 0.0 { (cfg.min_left_5h * (same as f64 + 1.0)).min(60.0).max(cfg.min_left_5h) } else { 0.0 };
-        let limits = self.quota.limits(a);
+        let limits = self.quota.limits_for(l);
         let gate = match decide(limits.as_ref(), threshold, cfg.stop_left_weekly, now) {
             Decision::Go => Gate::Go(launcher),
             Decision::Wait(t) => Gate::Wait(t),
@@ -758,17 +874,21 @@ impl Engine<'_> {
         (gate, limits)
     }
 
-    /// The agent a job of `a` moves to when `a` runs low, if handover is on for it: Ayarlar "Öbür ajana devret",
-    /// or a team job with the fallback lead on. The other agent must be on and allowed in this run.
-    fn fallback_for(&self, it: &Item, a: Agent) -> Option<Agent> {
-        let cfg = self.settings.agent(a.key())?;
+    /// The agents a job of `a` may move to when `a` runs low, in the order to try them, if handover is on for
+    /// it: Settings "hand over to another agent", or a team job with the fallback lead on. First the agent's
+    /// `fallback_order`, then the other agents in their usual order; each must be on and allowed in this run.
+    /// A job moves onto the new agent's default model, so Antigravity takes it on its Gemini pool.
+    fn fallbacks_for(&self, it: &Item, a: Agent) -> Vec<Agent> {
+        let cfg = self.settings.agents.get(a);
         let team_job = it.team.as_ref().is_some_and(|t| !t.usable().is_empty());
         let on = cfg.when_low == "handover" || (team_job && self.settings.team.fallback_lead_used < 100.0);
         if !on {
-            return None;
+            return Vec::new();
         }
-        let b = cfg.fallback_order.iter().filter_map(|n| Agent::parse(n)).find(|b| *b != a).unwrap_or(a.other());
-        (self.settings.agent(b.key()).is_some_and(|s| s.enabled) && self.filter.allows(b)).then_some(b)
+        handover_order(&cfg.fallback_order, a)
+            .into_iter()
+            .filter(|b| self.settings.agents.get(*b).enabled && self.filter.allows(*b))
+            .collect()
     }
 
     /// Moves a job to agent `to`: its model goes back to that agent's default, the conversation starts fresh
@@ -802,27 +922,33 @@ impl Engine<'_> {
         }
         for it in remaining {
             let a = Agent::of(it);
-            let i = a.idx();
+            let lane = Lane::of(a, it.model.as_deref());
+            let i = lane.idx();
             let cwd = manifest::work_dir(self.qp, it);
             let cwd_key = cwd.to_string_lossy().to_lowercase();
             if self.active.iter().any(|x| x.cwd == cwd_key) {
                 continue;
             }
             let now = Local::now();
-            let (own, limits) = self.gate(a, now);
-            // Handover: the job's agent cannot take it (or is below its handover point) and the other one can.
-            if let Some(b) = self.fallback_for(it, a) {
-                let cfg = self.settings.agent(a.key()).cloned().unwrap_or_default();
+            let (own, limits) = self.gate(lane, now);
+            // Handover: the job's lane cannot take it (or is below its handover point) and another agent can.
+            let fallbacks = self.fallbacks_for(it, a);
+            if !fallbacks.is_empty() {
+                let cfg = self.settings.agents.get(a).clone();
                 let low = match &own {
                     Gate::Go(_) => cfg.when_low == "handover" && limits.as_ref().is_some_and(|l| left_5h(l, now) <= cfg.handover_when_left),
                     _ => true,
                 };
                 if low {
-                    if let (Gate::Go(lb), _) = self.gate(b, now) {
-                        if let Some(moved) = self.hand_over(it, a, b, t("queue.why_low")) {
-                            self.noted[b.idx()] = false;
-                            self.start_job(&moved, b, lb, cwd, &cwd_key);
-                            return true;
+                    for b in fallbacks {
+                        // the job starts on b's default model, so b's default lane decides
+                        let b_lane = Lane::of(b, None);
+                        if let (Gate::Go(lb), _) = self.gate(b_lane, now) {
+                            if let Some(moved) = self.hand_over(it, a, b, t("queue.why_low")) {
+                                self.noted[b_lane.idx()] = false;
+                                self.start_job(&moved, b, lb, cwd, &cwd_key);
+                                return true;
+                            }
                         }
                     }
                 }
@@ -837,13 +963,13 @@ impl Engine<'_> {
                     self.wait_until[i] = Some(t);
                     if !self.noted[i] {
                         self.noted[i] = true;
-                        self.log(Some(a), tf("queue.quota_wait", &[("agent", a.name()), ("time", &t.format("%H:%M").to_string())]));
+                        self.log(Some(a), tf("queue.quota_wait", &[("agent", lane.name()), ("time", &t.format("%H:%M").to_string())]));
                     }
                 }
                 Gate::Stop(reset) => {
-                    self.stopped_agent[i] = true;
+                    self.stopped_lane[i] = true;
                     let when = reset.map(|r| tf("queue.weekly_reset", &[("time", &r.format("%d.%m %H:%M").to_string())])).unwrap_or_default();
-                    self.log(Some(a), tf("queue.weekly_stop", &[("agent", a.name()), ("when", &when)]));
+                    self.log(Some(a), tf("queue.weekly_stop", &[("agent", lane.name()), ("when", &when)]));
                 }
                 Gate::Skip => {}
             }
@@ -939,7 +1065,8 @@ impl Engine<'_> {
             team::reset_task_counts(self.qp, &it.id);
             let _ = std::fs::remove_dir_all(self.qp.data.join("team").join(&it.id));
         }
-        let (model, effort) = crate::defaults::resolve(self.qp, a == Agent::Claude, it.model.as_deref(), it.effort.as_deref());
+        let (model, effort) = crate::defaults::resolve(self.qp, a, it.model.as_deref(), it.effort.as_deref());
+        let lane = Lane::of(a, model.as_deref());
         let spec = RunSpec {
             launcher,
             cwd,
@@ -951,10 +1078,7 @@ impl Engine<'_> {
             stop_file: Some(self.qp.stop_now.clone()),
             log_file: self.qp.log.join(format!("{}-{stamp}.jsonl", it.id)),
             status_file: self.qp.live.join(format!("{}.json", it.id)),
-            limits_file: Some(match a {
-                Agent::Claude => self.qp.claude_limits.clone(),
-                Agent::Codex => self.qp.data.join("quota-codex.json"),
-            }),
+            limits_file: Some(lane.limits_file(self.qp)),
             images,
             mcp,
         };
@@ -967,6 +1091,7 @@ impl Engine<'_> {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match a {
                 Agent::Codex => agents::codex::run(&spec),
                 Agent::Claude => agents::claude::run(&spec),
+                Agent::Antigravity => agents::antigravity::run(&spec),
             }))
             .unwrap_or_else(|_| RunResult {
                 exit: Exit::Failed,
@@ -978,7 +1103,7 @@ impl Engine<'_> {
             let _ = tx.send(res);
         });
         let handle = handle.ok();
-        self.active.push(Active { id: it.id.clone(), agent: a, title: it.title.clone(), cwd: cwd_key.to_string(), rx, handle });
+        self.active.push(Active { id: it.id.clone(), agent: a, lane, title: it.title.clone(), cwd: cwd_key.to_string(), rx, handle });
         let model = model.unwrap_or_else(|| t("queue.default"));
         let effort = effort.unwrap_or_else(|| t("queue.default"));
         let verb = t(if it.thread.is_some() { "queue.verb_resumed" } else { "queue.verb_started" });
@@ -1090,19 +1215,23 @@ impl Engine<'_> {
         match outcome {
             Outcome::Gone => {}
             Outcome::Handoff => {
-                // The lead wrapped up because its quota is nearly used up: the other agent leads from here.
-                let b = job.agent.other();
-                let can = self.settings.agent(b.key()).is_some_and(|s| s.enabled) && self.filter.allows(b);
+                // The lead wrapped up because its quota is nearly used up: the next usable agent leads from here.
+                let order = handover_order(&self.settings.agents.get(job.agent).fallback_order, job.agent);
+                let b = order
+                    .iter()
+                    .copied()
+                    .find(|b| self.settings.agents.get(*b).enabled && self.filter.allows(*b) && !self.blocked(Lane::of(*b, None)));
                 let item = manifest::read(self.qp).items.into_iter().find(|x| x.id == job.id);
-                match item {
-                    Some(it) if can => {
+                match (item, b) {
+                    (Some(it), Some(b)) => {
                         self.hand_over(&it, job.agent, b, crate::i18n::t("queue.why_lead"));
                     }
                     _ => {
-                        self.log(a, tf("queue.handoff_blocked", &[("title", t), ("agent", b.name())]));
-                        let reset = self.quota.limits(job.agent).and_then(|l| l.primary_resets_at).and_then(from_unix);
-                        self.wait_until[job.agent.idx()] = Some(reset.unwrap_or_else(|| Local::now() + chrono::Duration::minutes(15)));
-                        self.noted[job.agent.idx()] = true;
+                        let names = order.iter().map(|x| x.name()).collect::<Vec<_>>().join(" / ");
+                        self.log(a, tf("queue.handoff_blocked", &[("title", t), ("agent", &names)]));
+                        let reset = self.quota.limits_for(job.lane).and_then(|l| l.primary_resets_at).and_then(from_unix);
+                        self.wait_until[job.lane.idx()] = Some(reset.unwrap_or_else(|| Local::now() + chrono::Duration::minutes(15)));
+                        self.noted[job.lane.idx()] = true;
                     }
                 }
             }
@@ -1123,15 +1252,15 @@ impl Engine<'_> {
                 let reset = res
                     .resets_at
                     .and_then(from_unix)
-                    .or_else(|| self.quota.limits(job.agent).and_then(|l| l.primary_resets_at).and_then(from_unix))
+                    .or_else(|| self.quota.limits_for(job.lane).and_then(|l| l.primary_resets_at).and_then(from_unix))
                     .map(|t| t + grace);
                 let until = match reset {
                     Some(t) if t > now => t,
                     Some(_) => now + chrono::Duration::minutes(5),
                     None => now + chrono::Duration::minutes(15),
                 };
-                self.wait_until[job.agent.idx()] = Some(until);
-                self.noted[job.agent.idx()] = true;
+                self.wait_until[job.lane.idx()] = Some(until);
+                self.noted[job.lane.idx()] = true;
             }
             Outcome::Failed => {
                 self.summary.failed += 1;
@@ -1168,6 +1297,18 @@ impl Engine<'_> {
         self.log(None, t("queue.closed"));
         self.write_board(false);
     }
+}
+
+/// The agents a job of `from` may move to, in order: `fallback_order` first (unknown names and `from` skipped),
+/// then the remaining agents in [`Agent::ALL`] order.
+fn handover_order(fallback_order: &[String], from: Agent) -> Vec<Agent> {
+    let mut out: Vec<Agent> = Vec::new();
+    for b in fallback_order.iter().filter_map(|n| Agent::parse(n)).chain(Agent::ALL) {
+        if b != from && !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1213,5 +1354,29 @@ mod tests {
         assert_eq!(Agent::of(&it), Agent::Codex);
         it.agent = Some("Claude".into());
         assert_eq!(Agent::of(&it), Agent::Claude);
+        it.agent = Some("antigravity".into());
+        assert_eq!(Agent::of(&it), Agent::Antigravity);
+        assert!(Agent::supported(&it));
+        it.agent = Some("gemini".into());
+        assert!(!Agent::supported(&it));
+        assert_eq!(Agent::parse("agy"), Some(Agent::Antigravity));
+    }
+
+    #[test]
+    fn lanes_split_antigravity_by_pool() {
+        assert_eq!(Lane::of(Agent::Codex, Some("claude-x")), Lane::Codex);
+        assert_eq!(Lane::of(Agent::Antigravity, None), Lane::AntigravityGemini);
+        assert_eq!(Lane::of(Agent::Antigravity, Some("gemini-4-neon-high")), Lane::AntigravityGemini);
+        assert_eq!(Lane::of(Agent::Antigravity, Some("claude-opus-5-5-high")), Lane::AntigravityThird);
+        assert_eq!(Lane::AntigravityThird.agent(), Agent::Antigravity);
+    }
+
+    #[test]
+    fn handover_order_puts_the_chosen_order_first() {
+        let o = |v: &[&str], a| handover_order(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), a);
+        assert_eq!(o(&[], Agent::Codex), [Agent::Claude, Agent::Antigravity]);
+        assert_eq!(o(&["antigravity"], Agent::Codex), [Agent::Antigravity, Agent::Claude]);
+        assert_eq!(o(&["codex", "bogus", "claude"], Agent::Antigravity), [Agent::Codex, Agent::Claude]);
+        assert_eq!(o(&["claude"], Agent::Claude), [Agent::Codex, Agent::Antigravity]);
     }
 }

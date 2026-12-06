@@ -2,8 +2,8 @@
 //!
 //! A job with `team.roles` gets Dawnrun's own MCP server (`dawnrun-app --mcp --dir <queue> --job <id>`)
 //! with two tools: `team()` lists the roles, `delegate(role, task, files?)` runs that role's agent
-//! (Codex or Claude, its own model and effort) in the job's working folder until it finishes and
-//! returns its final message. So Claude can lead Codex teammates and the other way round.
+//! (Codex, Claude or Antigravity, its own model and effort) in the job's working folder until it finishes and
+//! returns its final message. So any agent can lead teammates of any agent.
 //!
 //! The server is a separate process: it reports teammate starts and ends as JSON lines in
 //! `.data/team-events.jsonl`, which the engine moves onto the board in the teammate's colour.
@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use crate::agents::{self, Exit, Launcher, Limits, RunResult, RunSpec};
 use crate::i18n::tf;
 use crate::paths::QueuePaths;
+use crate::queue::{Agent, Lane};
 
 /// Name the MCP server is registered under (tools show up as `mcp__dawnrun__delegate` in Claude).
 pub const SERVER_NAME: &str = "dawnrun";
@@ -38,18 +39,23 @@ pub struct Team {
 pub struct Role {
     /// "Tasarım", "Testler", … (what the lead sees and picks by).
     pub name: String,
-    /// "codex" | "claude"
+    /// "codex" | "claude" | "antigravity"
     pub agent: String,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
 
 impl Role {
-    fn agent_name(&self) -> &'static str {
-        if self.is_claude() { "Claude" } else { "Codex" }
+    /// The role's agent; an unknown name means Codex.
+    fn agent(&self) -> Agent {
+        Agent::parse(&self.agent).unwrap_or(Agent::Codex)
     }
-    fn is_claude(&self) -> bool {
-        self.agent.trim().eq_ignore_ascii_case("claude")
+    fn agent_name(&self) -> &'static str {
+        self.agent().name()
+    }
+    /// The quota lane the role runs on (for Antigravity: the pool of its model).
+    fn lane(&self) -> Lane {
+        Lane::of(self.agent(), self.model.as_deref())
     }
     fn summary(&self) -> String {
         let mut s = self.agent_name().to_string();
@@ -218,7 +224,7 @@ pub fn read_events(qp: &QueuePaths, pos: u64) -> (Vec<TeamEvent>, u64) {
 
 // ---------------------------------------------------------------- MCP server
 
-/// Picks the program for an agent ("codex" | "claude").
+/// Picks the program for an agent ("codex" | "claude" | "antigravity").
 pub type LauncherFor = Box<dyn Fn(&str) -> Option<Launcher> + Send + Sync>;
 
 /// Everything the server needs about the job it serves.
@@ -230,12 +236,12 @@ pub struct Context {
     pub lead: String,
     pub cwd: PathBuf,
     pub team: Team,
-    /// The program for an agent ("codex" | "claude"); tests swap in the fake agents.
+    /// The program for an agent ("codex" | "claude" | "antigravity"); tests swap in the fake agents.
     pub launcher: LauncherFor,
     /// The queue engine runs the teammates (this server only files requests and reads results).
     /// False = they run inside this process.
     pub engine: bool,
-    /// "codex" | "claude": the agent that leads this job (its own quota is watched).
+    /// "codex" | "claude" | "antigravity": the agent that leads this job (its own quota is watched).
     pub lead_agent: String,
 }
 
@@ -244,9 +250,9 @@ impl Context {
     pub fn from_queue(qp: QueuePaths, id: &str) -> Result<Context, String> {
         let m = crate::manifest::read(&qp);
         let it = m.items.iter().find(|i| i.id == id).ok_or_else(|| format!("job {id} is not in the queue"))?;
-        let agent = if it.agent.as_deref().is_some_and(|a| a.eq_ignore_ascii_case("claude")) { "Claude" } else { "Codex" };
-        let lead_agent = if agent == "Claude" { "claude" } else { "codex" }.to_string();
-        let lead = [Some(agent.to_string()), it.model.clone(), it.effort.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let agent = Agent::of(it);
+        let lead_agent = agent.key().to_string();
+        let lead = [Some(agent.name().to_string()), it.model.clone(), it.effort.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         Ok(Context {
             cwd: crate::manifest::work_dir(&qp, it),
             job_id: it.id.clone(),
@@ -505,14 +511,13 @@ pub(crate) fn slug(s: &str) -> String {
     if out.is_empty() { "rol".into() } else { out }
 }
 
-fn limits_of(qp: &QueuePaths, claude: bool) -> Option<Limits> {
-    let file = if claude { qp.claude_limits.clone() } else { qp.data.join("quota-codex.json") };
-    serde_json::from_str(std::fs::read_to_string(file).ok()?.trim_start_matches('\u{feff}')).ok()
+fn limits_of(qp: &QueuePaths, lane: Lane) -> Option<Limits> {
+    serde_json::from_str(std::fs::read_to_string(lane.limits_file(qp)).ok()?.trim_start_matches('\u{feff}')).ok()
 }
 
 /// None = go; Some(text) = this agent's quota is used up (5-hour or weekly window, not reset yet).
 fn quota_block(qp: &QueuePaths, role: &Role) -> Option<String> {
-    let l = limits_of(qp, role.is_claude())?;
+    let l = limits_of(qp, role.lane())?;
     let now = chrono::Utc::now().timestamp();
     let open = |r: Option<i64>| r.is_none_or(|r| r > now);
     let until = |r: Option<i64>| {
@@ -535,17 +540,19 @@ fn quota_block(qp: &QueuePaths, role: &Role) -> Option<String> {
 fn lead_warning(ctx: &Context) -> Option<String> {
     let s = crate::defaults::Settings::load(&ctx.qp);
     let point = s.team.fallback_lead_used;
-    let claude = ctx.lead_agent.eq_ignore_ascii_case("claude");
-    if point >= 100.0 || !s.agent(if claude { "codex" } else { "claude" }).is_some_and(|a| a.enabled) {
+    let lead = Agent::parse(&ctx.lead_agent).unwrap_or(Agent::Codex);
+    // someone must be able to take over: another agent that is on
+    if point >= 100.0 || !Agent::ALL.into_iter().any(|a| a != lead && s.agents.get(a).enabled) {
         return None;
     }
-    let l = limits_of(&ctx.qp, claude)?;
+    let model = crate::manifest::read(&ctx.qp).items.into_iter().find(|i| i.id == ctx.job_id).and_then(|i| i.model);
+    let l = limits_of(&ctx.qp, Lane::of(lead, model.as_deref()))?;
     if l.primary_resets_at.is_some_and(|r| r <= chrono::Utc::now().timestamp()) || l.primary_used < point {
         return None;
     }
     Some(format!(
         "\n\n⚠️ DAWNRUN: your own {} quota is at {:.0}% (handover point {:.0}%). Do not start new tasks. Collect running tasks with `wait`, then write .dawnrun/handover.md in the working folder: what is done, what is left, which files matter, open decisions. Then end; the FIRST line of your final message must be exactly: {HANDOFF_MARK}. Another lead continues from that file and can still collect your teammates' results with `wait`.",
-        if claude { "Claude" } else { "Codex" },
+        lead.name(),
         l.primary_used,
         point
     ))
@@ -578,12 +585,12 @@ fn delegate(ctx: &Context, args: &Value) -> (String, bool) {
     };
     if let Some(until) = quota_block(qp, role) {
         let who = format!("{} ({})", role.name.trim(), role.agent_name());
-        let agent = if role.is_claude() { "claude" } else { "codex" };
+        let agent = role.agent().key();
         let settings = crate::defaults::Settings::load(qp);
         if settings.team.role_fallback == "otherRole" {
             let other = ctx.team.usable().into_iter().find(|r| {
                 !std::ptr::eq(*r, role)
-                    && settings.agent(if r.is_claude() { "claude" } else { "codex" }).is_some_and(|a| a.enabled)
+                    && settings.agents.get(r.agent()).enabled
                     && quota_block(qp, r).is_none()
             });
             if let Some(other) = other {
@@ -618,7 +625,7 @@ fn delegate(ctx: &Context, args: &Value) -> (String, bool) {
 fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
     let qp = &ctx.qp;
     let task = args.get("task").and_then(Value::as_str).unwrap_or("").trim();
-    let agent = if role.is_claude() { "claude" } else { "codex" };
+    let agent = role.agent().key();
     let who = format!("{} ({})", role.name.trim(), role.agent_name());
     let Some(launcher) = (ctx.launcher)(agent) else {
         return (format!("{} is not installed on this computer: do this part yourself.", role.agent_name()), false);
@@ -649,7 +656,8 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
         .collect();
     let rslug = slug(role.name.trim());
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let (model, effort) = crate::defaults::resolve(qp, role.is_claude(), role.model.as_deref(), role.effort.as_deref());
+    let (model, effort) = crate::defaults::resolve(qp, role.agent(), role.model.as_deref(), role.effort.as_deref());
+    let lane = Lane::of(role.agent(), model.as_deref());
     let spec = RunSpec {
         launcher,
         cwd: ctx.cwd.clone(),
@@ -661,14 +669,18 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
         stop_file: Some(qp.stop_now.clone()),
         log_file: qp.log.join(format!("{}-{rslug}-{stamp}.jsonl", ctx.job_id)),
         status_file: qp.live.join(format!("{}~{rslug}.json", ctx.job_id)),
-        limits_file: Some(if role.is_claude() { qp.claude_limits.clone() } else { qp.data.join("quota-codex.json") }),
+        limits_file: Some(lane.limits_file(qp)),
         images,
         mcp: None,
     };
     let short = crate::agents::short(task, 70);
     push_event(qp, agent, tf("team.event_started", &[("title", &ctx.job_title), ("who", &who), ("task", &short)]));
     bump_tasks(qp, &ctx.job_id, |c| c.started += 1);
-    let run = |s: &RunSpec| if role.is_claude() { agents::claude::run(s) } else { agents::codex::run(s) };
+    let run = |s: &RunSpec| match role.agent() {
+        Agent::Codex => agents::codex::run(s),
+        Agent::Claude => agents::claude::run(s),
+        Agent::Antigravity => agents::antigravity::run(s),
+    };
     let mut res: RunResult = run(&spec);
     if res.exit == Exit::ResumeFailed {
         let fresh_spec = RunSpec { thread: None, ..spec.clone() };

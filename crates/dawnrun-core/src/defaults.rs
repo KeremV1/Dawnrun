@@ -1,13 +1,17 @@
 //! What a job or teammate runs on when it does not name a model or an effort.
 //!
 //! - Model: Claude → Opus (the `opus` alias, always its newest); Codex → the newest "sol" model of the
-//!   cached live list (`.data/models.json`, newest first), else Codex's own default.
+//!   cached live list (`.data/models.json`, newest first), else Codex's own default; Antigravity → the first
+//!   Gemini family of its cached list (`.data/models-antigravity.json`), else agy's own default.
+//! - Antigravity names a model and its effort in one slug (`gemini-4-neon-high`). Dawnrun shows the family
+//!   (`gemini-4-neon`) and its efforts, and [`antigravity_slug`] joins them back.
 //! - Effort: the user's choice in Ayarlar (`.data/settings.json` → `defaultEffort`), medium when unset;
 //!   Codex's own default is low, which is too little for real work.
 
 use serde::{Deserialize, Serialize};
 
 use crate::paths::QueuePaths;
+use crate::queue::Agent;
 
 pub const DEFAULT_EFFORT: &str = "medium";
 pub const CLAUDE_DEFAULT_MODEL: &str = "opus";
@@ -48,8 +52,8 @@ pub fn set_default_effort(qp: &QueuePaths, effort: &str) -> Result<(), crate::Er
 /// Per-agent quota and availability settings.
 ///
 /// Acted on today: `enabled`, `min_left_5h`, `stop_left_weekly`.
-/// `when_low` "handover" moves a low agent's waiting jobs to the first agent in `fallback_order` (the other
-/// agent when empty) once its 5-hour quota left is at or below `handover_when_left` or it has to wait.
+/// `when_low` "handover" moves a low agent's waiting jobs to the first usable agent in `fallback_order` (then the
+/// other agents in their usual order) once its 5-hour quota left is at or below `handover_when_left` or it has to wait.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentSettings {
@@ -76,6 +80,24 @@ impl Default for AgentSettings {
 pub struct Agents {
     pub codex: AgentSettings,
     pub claude: AgentSettings,
+    pub antigravity: AgentSettings,
+}
+
+impl Agents {
+    pub fn get(&self, a: Agent) -> &AgentSettings {
+        match a {
+            Agent::Codex => &self.codex,
+            Agent::Claude => &self.claude,
+            Agent::Antigravity => &self.antigravity,
+        }
+    }
+    pub fn get_mut(&mut self, a: Agent) -> &mut AgentSettings {
+        match a {
+            Agent::Codex => &mut self.codex,
+            Agent::Claude => &mut self.claude,
+            Agent::Antigravity => &mut self.antigravity,
+        }
+    }
 }
 
 /// Each agent starts from its defaults, so a partial entry such as `{"claude": {"minLeft5h": 20}}`
@@ -86,7 +108,7 @@ impl<'de> Deserialize<'de> for Agents {
         let v = serde_json::Value::deserialize(d)?;
         let mut out = Agents::default();
         let Some(map) = v.as_object() else { return Err(D::Error::custom("agents must be an object")) };
-        for (slot, name) in [(&mut out.codex, "codex"), (&mut out.claude, "claude")] {
+        for (slot, name) in [(&mut out.codex, "codex"), (&mut out.claude, "claude"), (&mut out.antigravity, "antigravity")] {
             if let Some(entry) = map.get(name) {
                 let mut base = serde_json::to_value(&*slot).map_err(D::Error::custom)?;
                 merge(&mut base, entry);
@@ -238,13 +260,9 @@ impl Settings {
         Ok(())
     }
 
-    /// The per-agent settings by name ("codex", "claude").
+    /// The per-agent settings by name ("codex", "claude", "antigravity").
     pub fn agent(&self, name: &str) -> Option<&AgentSettings> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "codex" => Some(&self.agents.codex),
-            "claude" => Some(&self.agents.claude),
-            _ => None,
-        }
+        Agent::parse(name).map(|a| self.agents.get(a))
     }
 
     /// Puts every value into its allowed range; unknown choices fall back to the default.
@@ -260,7 +278,9 @@ impl Settings {
         if self.appearance.language != "system" && !crate::i18n::LANGS.contains(&self.appearance.language.as_str()) {
             self.appearance.language = d.appearance.language;
         }
-        for a in [&mut self.agents.codex, &mut self.agents.claude] {
+        for a in [&mut self.agents.codex, &mut self.agents.claude, &mut self.agents.antigravity] {
+            a.fallback_order.retain(|n| Agent::parse(n).is_some());
+            a.fallback_order.dedup();
             a.min_left_5h = clamp_f(a.min_left_5h, 0.0, 90.0, 10.0);
             a.stop_left_weekly = clamp_f(a.stop_left_weekly, 0.0, 50.0, 5.0);
             a.handover_when_left = clamp_f(a.handover_when_left, 0.0, 100.0, 50.0);
@@ -299,18 +319,133 @@ pub fn cached_codex_ids(qp: &QueuePaths) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The model and effort to run with: the given ones, or the defaults above.
-pub fn resolve(qp: &QueuePaths, agent_is_claude: bool, model: Option<&str>, effort: Option<&str>) -> (Option<String>, Option<String>) {
-    let model = model.filter(|m| !m.trim().is_empty()).map(str::to_string).or_else(|| {
-        if agent_is_claude {
-            Some(CLAUDE_DEFAULT_MODEL.to_string())
-        } else {
-            let ids = cached_codex_ids(qp);
-            codex_default_model(ids.iter().map(String::as_str))
+/// The model and effort to run with: the given ones, or the defaults above. For Antigravity the model is
+/// the full slug agy takes (family and effort joined, see [`antigravity_slug`]) and the effort the one it carries.
+pub fn resolve(qp: &QueuePaths, agent: Agent, model: Option<&str>, effort: Option<&str>) -> (Option<String>, Option<String>) {
+    let given = model.map(str::trim).filter(|m| !m.is_empty());
+    let effort = effort.map(str::trim).filter(|e| !e.is_empty()).map(str::to_string).unwrap_or_else(|| default_effort(qp));
+    match agent {
+        Agent::Claude => (Some(given.unwrap_or(CLAUDE_DEFAULT_MODEL).to_string()), Some(effort)),
+        Agent::Codex => {
+            let model = given.map(str::to_string).or_else(|| {
+                let ids = cached_codex_ids(qp);
+                codex_default_model(ids.iter().map(String::as_str))
+            });
+            (model, Some(effort))
         }
-    });
-    let effort = effort.filter(|e| !e.trim().is_empty()).map(str::to_string).or_else(|| Some(default_effort(qp)));
-    (model, effort)
+        Agent::Antigravity => {
+            let fams = cached_antigravity(qp);
+            let Some(family) = given.map(str::to_string).or_else(|| antigravity_default_family(&fams)) else {
+                // no list yet: agy's own default model and effort
+                return (None, None);
+            };
+            let (slug, eff) = antigravity_slug(&fams, &family, Some(&effort));
+            (Some(slug), eff)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Antigravity model families
+
+/// Antigravity efforts, lowest first (the suffixes of its model slugs).
+pub const AGY_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// One Antigravity model as Dawnrun shows it: the slug without its effort, and the efforts it comes in
+/// (empty = the slug has no effort, e.g. the Orchestrator models).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AgyFamily {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+}
+
+fn effort_rank(e: &str) -> Option<usize> {
+    let e = if e == "ultra" { "max" } else { e };
+    AGY_EFFORTS.iter().position(|x| *x == e)
+}
+
+/// `gemini-4-neon-high` → (`gemini-4-neon`, Some("high")).
+fn split_effort(slug: &str) -> (&str, Option<&'static str>) {
+    for e in AGY_EFFORTS {
+        if let Some(base) = slug.strip_suffix(e).and_then(|b| b.strip_suffix('-')) {
+            if !base.is_empty() {
+                return (base, Some(e));
+            }
+        }
+    }
+    (slug, None)
+}
+
+/// Groups `agy models` lines (`slug`, `Display Name (High)`) into families, in the order agy lists them.
+pub fn antigravity_families(models: &[(String, String)]) -> Vec<AgyFamily> {
+    let mut out: Vec<AgyFamily> = Vec::new();
+    for (slug, name) in models {
+        let (base, eff) = split_effort(slug);
+        let name = match eff {
+            // "Gemini 4 Neon (High)" → "Gemini 4 Neon"
+            Some(_) => name.rsplit_once(" (").map_or(name.as_str(), |(n, _)| n).trim().to_string(),
+            None => name.trim().to_string(),
+        };
+        match out.iter_mut().find(|f| f.id == base) {
+            Some(f) => {
+                if let Some(e) = eff {
+                    if !f.efforts.iter().any(|x| x == e) {
+                        f.efforts.push(e.to_string());
+                    }
+                }
+            }
+            None => out.push(AgyFamily { id: base.to_string(), name, efforts: eff.map(|e| vec![e.to_string()]).unwrap_or_default() }),
+        }
+    }
+    for f in &mut out {
+        f.efforts.sort_by_key(|e| effort_rank(e));
+    }
+    out
+}
+
+/// The cached family list (`.data/models-antigravity.json`, written by the window); empty when there is none.
+pub fn cached_antigravity(qp: &QueuePaths) -> Vec<AgyFamily> {
+    let Ok(text) = std::fs::read_to_string(&qp.models_antigravity) else { return Vec::new() };
+    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|v| v.get("models").cloned())
+        .and_then(|m| serde_json::from_value::<Vec<AgyFamily>>(m).ok())
+        .unwrap_or_default()
+}
+
+/// The family a job without a model runs on: the first Gemini model agy lists (not an Orchestrator).
+pub fn antigravity_default_family(fams: &[AgyFamily]) -> Option<String> {
+    fams.iter().find(|f| f.id.starts_with("gemini-") && !f.id.contains("orchestrator") && !f.efforts.is_empty()).map(|f| f.id.clone())
+}
+
+/// The slug agy runs for `model` (a family or a full slug) at `effort`, and the effort it really has.
+/// A missing effort becomes the nearest lower one the family has (else its lowest); a family without
+/// efforts runs as it is. Without a list, `<family>-<effort>` (high when unknown) is the best guess.
+pub fn antigravity_slug(fams: &[AgyFamily], model: &str, effort: Option<&str>) -> (String, Option<String>) {
+    let model = model.trim();
+    let (base, own) = split_effort(model);
+    let family = fams.iter().find(|f| f.id == model).or_else(|| fams.iter().find(|f| f.id == base && own.is_some()));
+    let Some(f) = family else {
+        if own.is_some() {
+            return (model.to_string(), own.map(str::to_string));
+        }
+        let e = effort.filter(|e| effort_rank(e).is_some()).map(|e| if e == "ultra" { "max" } else { e }).unwrap_or("high");
+        return (format!("{model}-{e}"), Some(e.to_string()));
+    };
+    if f.efforts.is_empty() {
+        return (f.id.clone(), None);
+    }
+    let want = effort.or(own).and_then(effort_rank).unwrap_or_else(|| effort_rank("high").unwrap_or(2));
+    let pick = f
+        .efforts
+        .iter()
+        .filter(|e| effort_rank(e).is_some_and(|r| r <= want))
+        .max_by_key(|e| effort_rank(e))
+        .or_else(|| f.efforts.first())
+        .cloned()
+        .unwrap_or_default();
+    (format!("{}-{pick}", f.id), Some(pick))
 }
 
 #[cfg(test)]
@@ -323,11 +458,11 @@ mod tests {
         let qp = QueuePaths::new(t.path().join("q"));
         qp.init().unwrap();
         std::fs::write(&qp.models, r#"{"models":[{"id":"gpt-6.2-astra"},{"id":"gpt-6.2-sol"},{"id":"gpt-6.1-sol"}]}"#).unwrap();
-        assert_eq!(resolve(&qp, true, None, None), (Some("opus".into()), Some("medium".into())));
-        assert_eq!(resolve(&qp, false, None, Some("")), (Some("gpt-6.2-sol".into()), Some("medium".into())));
-        assert_eq!(resolve(&qp, false, Some("gpt-6-luna"), Some("high")), (Some("gpt-6-luna".into()), Some("high".into())));
+        assert_eq!(resolve(&qp, Agent::Claude, None, None), (Some("opus".into()), Some("medium".into())));
+        assert_eq!(resolve(&qp, Agent::Codex, None, Some("")), (Some("gpt-6.2-sol".into()), Some("medium".into())));
+        assert_eq!(resolve(&qp, Agent::Codex, Some("gpt-6-luna"), Some("high")), (Some("gpt-6-luna".into()), Some("high".into())));
         std::fs::remove_file(&qp.models).unwrap();
-        assert_eq!(resolve(&qp, false, None, None), (None, Some("medium".into())));
+        assert_eq!(resolve(&qp, Agent::Codex, None, None), (None, Some("medium".into())));
     }
 
     #[test]
@@ -339,7 +474,7 @@ mod tests {
         std::fs::write(&qp.settings, r#"{"other": 1}"#).unwrap();
         set_default_effort(&qp, "high").unwrap();
         assert_eq!(default_effort(&qp), "high");
-        assert_eq!(resolve(&qp, true, None, None).1.as_deref(), Some("high"));
+        assert_eq!(resolve(&qp, Agent::Claude, None, None).1.as_deref(), Some("high"));
         assert!(std::fs::read_to_string(&qp.settings).unwrap().contains("\"other\""));
         assert!(set_default_effort(&qp, "huge").is_err());
     }
@@ -355,6 +490,74 @@ mod tests {
         assert_eq!(s.agents.claude.path, "/x/claude");
         assert_eq!(s.agents.claude.min_left_5h, 10.0);
         assert!(serde_json::to_string(&s.agents.codex).unwrap().contains(r#""path":"""#));
+    }
+
+    fn agy_list() -> Vec<(String, String)> {
+        [
+            ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+            ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+            ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+            ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+            ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+            ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+    }
+
+    #[test]
+    fn antigravity_families_and_slugs() {
+        let f = antigravity_families(&agy_list());
+        let ids: Vec<&str> = f.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon", "claude-opus-5-5"]);
+        assert_eq!(f[0].name, "Gemini 4 Neon");
+        assert_eq!(f[0].efforts, ["low", "high", "xhigh"]);
+        assert_eq!(f[2].name, "Orchestrator (Neon)");
+        assert!(f[2].efforts.is_empty());
+        let s = |m: &str, e: Option<&str>| antigravity_slug(&f, m, e);
+        assert_eq!(s("gemini-4-neon", Some("high")), ("gemini-4-neon-high".into(), Some("high".into())));
+        // medium is missing: the nearest lower one
+        assert_eq!(s("gemini-4-neon", Some("medium")), ("gemini-4-neon-low".into(), Some("low".into())));
+        assert_eq!(s("gemini-4-neon", Some("ultra")), ("gemini-4-neon-xhigh".into(), Some("xhigh".into())));
+        // nothing low enough: the family's lowest
+        assert_eq!(s("gemini-4-carbon", Some("low")), ("gemini-4-carbon-medium".into(), Some("medium".into())));
+        assert_eq!(s("gemini-pro-orchestrator-neon", Some("high")), ("gemini-pro-orchestrator-neon".into(), None));
+        // a full slug is understood too
+        assert_eq!(s("claude-opus-5-5-high", Some("low")), ("claude-opus-5-5-low".into(), Some("low".into())));
+        assert_eq!(s("claude-opus-5-5-high", None), ("claude-opus-5-5-high".into(), Some("high".into())));
+        // no list
+        assert_eq!(antigravity_slug(&[], "gemini-9-x", Some("low")), ("gemini-9-x-low".into(), Some("low".into())));
+        assert_eq!(antigravity_slug(&[], "gemini-9-x", None), ("gemini-9-x-high".into(), Some("high".into())));
+        assert_eq!(antigravity_default_family(&f).as_deref(), Some("gemini-4-neon"));
+    }
+
+    #[test]
+    fn antigravity_resolve_uses_the_cached_list() {
+        let t = tempfile::tempdir().unwrap();
+        let qp = QueuePaths::new(t.path().join("q"));
+        qp.init().unwrap();
+        assert_eq!(resolve(&qp, Agent::Antigravity, None, None), (None, None));
+        let body = serde_json::json!({"models": antigravity_families(&agy_list())});
+        std::fs::write(&qp.models_antigravity, body.to_string()).unwrap();
+        assert_eq!(resolve(&qp, Agent::Antigravity, None, Some("high")), (Some("gemini-4-neon-high".into()), Some("high".into())));
+        assert_eq!(resolve(&qp, Agent::Antigravity, Some("claude-opus-5-5"), None), (Some("claude-opus-5-5-low".into()), Some("low".into())));
+    }
+
+    #[test]
+    fn antigravity_settings_and_fallback_order() {
+        let t = tempfile::tempdir().unwrap();
+        let qp = QueuePaths::new(t.path().join("q"));
+        qp.init().unwrap();
+        let s = Settings::load(&qp);
+        assert!(s.agents.antigravity.enabled);
+        assert_eq!(s.agent("Antigravity").map(|a| a.min_left_5h), Some(10.0));
+        std::fs::write(&qp.settings, r#"{"agents": {"antigravity": {"enabled": false, "fallbackOrder": ["claude", "bogus", "codex"]}}}"#).unwrap();
+        let s = Settings::load(&qp);
+        assert!(!s.agents.antigravity.enabled);
+        assert_eq!(s.agents.antigravity.fallback_order, ["claude", "codex"]);
+        assert!(s.agents.codex.enabled);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Agent runners: one job = one conversation with an AI coding agent.
 //!
-//! Shared contract for both agents:
-//! - [`RunSpec`] describes the job, [`run`]-style functions in `codex` / `claude` execute it **blocking**
+//! Shared contract for all agents:
+//! - [`RunSpec`] describes the job, [`run`]-style functions in `codex` / `claude` / `antigravity` execute it **blocking**
 //!   (the queue engine calls them on their own threads) and return a [`RunResult`].
 //! - While running, a [`LiveStatus`] JSON file is rewritten atomically (at most every 2 s + on changes);
 //!   the window reads it to show the job's current activity.
@@ -83,7 +83,7 @@ pub struct RunSpec {
     pub prompt: String,
     /// Conversation title (Codex shows it in its conversation list).
     pub title: Option<String>,
-    /// Resume this conversation (Codex thread id / Claude session id) instead of starting a new one.
+    /// Resume this conversation (Codex thread id / Claude session id / Antigravity conversation id) instead of starting a new one.
     pub thread: Option<String>,
     /// Interrupt when this file exists.
     pub stop_file: Option<PathBuf>,
@@ -93,14 +93,14 @@ pub struct RunSpec {
     pub status_file: PathBuf,
     /// Live usage limits JSON (rewritten whenever the agent reports them).
     pub limits_file: Option<PathBuf>,
-    /// Image attachments (Codex: `localImage` inputs; Claude: listed by path in the prompt by the caller).
+    /// Image attachments (Codex: `localImage` inputs; Claude and Antigravity: listed by path in the prompt by the caller).
     pub images: Vec<PathBuf>,
     /// An MCP server (stdio) the agent gets for this run: Dawnrun's own, for team jobs.
     pub mcp: Option<McpServer>,
 }
 
 /// A stdio MCP server handed to the agent. Its tool calls are approved without asking and may run
-/// for hours (a teammate doing a whole task), so both agents get a long tool timeout.
+/// for hours (a teammate doing a whole task), so every agent gets a long tool timeout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct McpServer {
     pub name: String,
@@ -147,7 +147,7 @@ pub struct LiveStatus {
     pub resets_at: Option<i64>,
 }
 
-/// Usage limits (the JSON shape of `quota-codex.json` / `quota-claude.json`):
+/// Usage limits (the JSON shape of `quota-codex.json` / `quota-claude.json` / `quota-antigravity-*.json`):
 /// `{"primaryUsed":7,"primaryResetsAt":1795891200,"weeklyUsed":67,"weeklyResetsAt":1795950000,"source":"run","at":"…"}`
 /// (percent used 0–100, unix seconds).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -217,7 +217,7 @@ fn vscode_bin_dir(os: &str, arch: &str) -> String {
 }
 
 /// macOS and Linux: an app started from the desktop (Finder, a launcher) does not get the PATH of the user's
-/// shell, so `claude`, `codex`, `git` and `node` would not be found, by Dawnrun or by the agents it starts.
+/// shell, so `claude`, `codex`, `agy`, `git` and `node` would not be found, by Dawnrun or by the agents it starts.
 /// Takes the login shell's PATH and the usual install folders. Call once at start, before any thread.
 pub fn fix_path() {
     #[cfg(unix)]
@@ -248,6 +248,11 @@ pub fn fix_path() {
 /// Automatic discovery of claude (Settings are not consulted; see [`locate`] and [`find_for`]).
 pub fn find_claude() -> Option<PathBuf> {
     locate_auto(crate::queue::Agent::Claude).map(|l| l.path)
+}
+
+/// Automatic discovery of agy, the Antigravity CLI (Settings are not consulted; see [`locate`] and [`find_for`]).
+pub fn find_antigravity() -> Option<PathBuf> {
+    locate_auto(crate::queue::Agent::Antigravity).map(|l| l.path)
 }
 
 /// Hide the child's console window on Windows.

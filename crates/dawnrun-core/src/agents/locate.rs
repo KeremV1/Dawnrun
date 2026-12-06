@@ -2,6 +2,7 @@
 //!
 //! Order: the path the user set in Settings (and nothing else when it is set) -> PATH -> the agent's own
 //! install locations -> the desktop app -> the extension of a VS Code family editor (newest version wins).
+//! Antigravity's desktop app and editor do not carry `agy`: only PATH and its installer's folder count.
 //!
 //! The layout of every system is a pure function of [`Roots`] (os, arch, home, app-data folder), so the
 //! tests check the Windows, macOS and Linux layouts with temp folders on any host.
@@ -21,7 +22,7 @@ pub enum Source {
     Custom,
     /// A folder on PATH (npm, Homebrew, the user's shell setup).
     Path,
-    /// The agent's own installer location (`~/.local/bin`, `~/.claude/local`).
+    /// The agent's own installer location (`~/.local/bin`, `~/.claude/local`, `%LOCALAPPDATA%\agy\bin`).
     Installer,
     /// The agent's desktop app (Codex app, Claude desktop app).
     DesktopApp,
@@ -227,6 +228,19 @@ pub fn locate_auto_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, pro
             let bin = super::vscode_bin_dir(roots.os, roots.arch);
             editor_extension(roots, "openai.chatgpt-", &|d| d.join("bin").join(&bin).join(&exe))
         }
+        Agent::Antigravity => {
+            let exe = roots.exe("agy");
+            if let Some(path) = on_path(path_var, &[exe.as_str()]) {
+                return Some(Located { path, source: Source::Path });
+            }
+            // the official installer: %LOCALAPPDATA%\agy\bin on Windows, ~/.local/bin elsewhere
+            let install = if roots.os == "windows" {
+                roots.home.join("AppData").join("Local").join("agy").join("bin").join(&exe)
+            } else {
+                roots.home.join(".local").join("bin").join(&exe)
+            };
+            install.is_file().then_some(Located { path: install, source: Source::Installer })
+        }
         Agent::Claude => {
             let exe = roots.exe("claude");
             let mut names = vec![exe.clone()];
@@ -251,10 +265,7 @@ pub fn locate_auto_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, pro
 
 /// The path set by hand in Settings for this agent ("" = automatic).
 pub fn custom_path(agent: Agent, settings: &Settings) -> &str {
-    match agent {
-        Agent::Codex => settings.agents.codex.path.trim(),
-        Agent::Claude => settings.agents.claude.path.trim(),
-    }
+    settings.agents.get(agent).path.trim()
 }
 
 /// True when the user set a path and it is not a file. Nothing else is used then.
@@ -279,9 +290,10 @@ pub fn locate_auto(agent: Agent) -> Option<Located> {
     locate_auto_in(agent, &roots, std::env::var_os("PATH").as_deref(), true)
 }
 
-/// The program path for an agent named "codex" | "claude", honouring the Settings of queue `qp`.
+/// The program path for an agent named "codex" | "claude" | "antigravity", honouring the Settings of queue `qp`.
+/// An unknown name means Codex.
 pub fn find_for(name: &str, qp: &crate::paths::QueuePaths) -> Option<PathBuf> {
-    let agent = if name.trim().eq_ignore_ascii_case("claude") { Agent::Claude } else { Agent::Codex };
+    let agent = Agent::parse(name).unwrap_or(Agent::Codex);
     locate(agent, &Settings::load(qp)).map(|l| l.path)
 }
 

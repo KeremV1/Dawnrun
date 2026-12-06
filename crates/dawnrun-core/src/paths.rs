@@ -18,6 +18,12 @@ pub struct QueuePaths {
     pub board: PathBuf,
     pub live_quota: PathBuf,
     pub claude_limits: PathBuf,
+    /// Antigravity's model list (`agy models`), like `models` for Codex.
+    pub models_antigravity: PathBuf,
+    /// Antigravity's Gemini pool limits.
+    pub antigravity_gemini_limits: PathBuf,
+    /// Antigravity's third-party pool limits (Claude models run through Antigravity).
+    pub antigravity_third_limits: PathBuf,
     pub settings: PathBuf,
     pub lock: PathBuf,
     pub stop_after: PathBuf,
@@ -41,6 +47,9 @@ impl QueuePaths {
             board: data.join("progress.json"),
             live_quota: data.join("quota-live.json"),
             claude_limits: data.join("quota-claude.json"),
+            models_antigravity: data.join("models-antigravity.json"),
+            antigravity_gemini_limits: data.join("quota-antigravity-gemini.json"),
+            antigravity_third_limits: data.join("quota-antigravity-3p.json"),
             settings: data.join("settings.json"),
             lock: data.join("running.lock"),
             stop_after: data.join("STOP-AFTER"),
