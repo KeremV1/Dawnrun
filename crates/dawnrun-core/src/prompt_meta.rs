@@ -34,6 +34,22 @@ static LOOSE_EFFORT: LazyLock<Regex> = LazyLock::new(|| {
 static BOX: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)📋 PAKET.*?```text\r?\n(.*)\r?\n```"));
 static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*#{1,3}\s+(.+?)\s*#*\s*$"));
 
+/// A prompt file's `agent:` value → "codex" | "claude" | "antigravity". Loose spellings ("Claude Code",
+/// "agy", "Gemini (Antigravity)") are understood; anything else means Codex.
+fn normalize_agent(a: &str) -> &'static str {
+    if let Some(x) = crate::queue::Agent::parse(a) {
+        return x.key();
+    }
+    let a = a.to_lowercase();
+    if a.contains("claude") {
+        "claude"
+    } else if a.contains("antigravity") || a.contains("agy") || a.contains("gemini") {
+        "antigravity"
+    } else {
+        "codex"
+    }
+}
+
 pub fn is_prompt_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -142,11 +158,23 @@ pub fn parse(text: &str, file_stem: &str) -> PromptMeta {
         title = title.chars().take(88).collect::<String>() + "…";
     }
 
-    if let Some(a) = &agent {
-        if a != "codex" && a != "claude" {
-            agent = Some(if a.contains("claude") { "claude" } else { "codex" }.to_string());
-        }
-    }
+    agent = agent.map(|a| normalize_agent(&a).to_string());
 
     PromptMeta { title, model, effort, cwd, agent, prompt }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::normalize_agent;
+
+    #[test]
+    fn prompt_file_agent_names() {
+        assert_eq!(normalize_agent("antigravity"), "antigravity");
+        assert_eq!(normalize_agent("agy"), "antigravity");
+        assert_eq!(normalize_agent("Gemini (Antigravity)"), "antigravity");
+        assert_eq!(normalize_agent("claude"), "claude");
+        assert_eq!(normalize_agent("Claude Code"), "claude");
+        assert_eq!(normalize_agent("codex"), "codex");
+        assert_eq!(normalize_agent("gpt"), "codex");
+    }
 }

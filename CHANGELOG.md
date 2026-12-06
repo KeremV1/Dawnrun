@@ -18,6 +18,8 @@ All notable changes to Dawnrun are listed here. The format follows
   models it offers.
 - Hand-over order: when an agent runs low, its waiting jobs go to the first agent in your order that
   is on, installed and has quota.
+- Antigravity's plan (Free, Google AI Pro, Google AI Ultra) is read on its own and shown next to its
+  status, like Claude's and Codex's.
 
 ### Changed
 
@@ -25,6 +27,12 @@ All notable changes to Dawnrun are listed here. The format follows
   pool and the other way round.
 - Translation into English and "Suggest a team" can use Antigravity too; the team suggester knows that
   Codex and Gemini can make images and that Gemini can watch video and listen to audio.
+- Agents are listed as Claude, Codex, Antigravity everywhere.
+- The progress card is narrower and its ring grows with the window; the quota card gets the room, with
+  three equal columns. The events card lines up with the Antigravity column, or with the Stop buttons
+  when the bottom bar fits on one line.
+- Scrollbars show only when the pointer is over the list. An empty queue and an idle progress card no
+  longer show hint text.
 
 ## [0.5.3]
 
