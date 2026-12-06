@@ -9,6 +9,7 @@
 //! - Live usage limits seen during the run are written to `limits_file` as [`Limits`].
 //! - Tests swap the real program for a fake one through [`Launcher`] (`node tests/fake-*.mjs`).
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod locate;
