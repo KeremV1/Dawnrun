@@ -1,7 +1,13 @@
 //! Sample data for design review and screenshots: `DAWNRUN_DEMO=1`.
 //! Nothing is read from or written to disk in demo mode.
 
+use dawnrun_core::capabilities::{Capability, Pick};
 use dawnrun_core::manifest::{Item, State};
+use dawnrun_core::orchestrator::plan::{Plan, PlanTask, Size};
+use dawnrun_core::orchestrator::schedule::TaskStatus;
+use dawnrun_core::orchestrator::state::{OrchestraState, Phase, ReviewState, TaskKind, TaskState, TestState};
+use dawnrun_core::orchestrator::{self, Isolation, Lead, Orchestra, Worker, Workers};
+use dawnrun_core::queue::Agent;
 use dawnrun_core::team::{Role, Team, Template};
 use dawnrun_core::i18n::{t, tf};
 use serde_json::json;
@@ -74,17 +80,29 @@ fn full_snapshot(dir: &str) -> Snapshot {
             ] }),
             ..item("d4f6b8c0", &p("Hesap makinesi uygulaması", "Calculator app"), "codex", None, None, State::Waiting, 0) }, None),
         (Item { handed_from: Some("codex".into()), ..item("e5a7c9d1", &p("README'yi İngilizceye çevir", "Translate the README to English"), "claude", Some("haiku"), Some("low"), State::Waiting, 0) }, None),
+        (orch_item("0a1b2c3d", &p("Pastane sitesi: mağaza, sepet ve ürün fotoğrafları", "Bakery site: shop, cart and product photos"), State::Running, 1), Some(p("↳ 3 görev çalışıyor (dalga 2)", "↳ 3 tasks running (wave 2)"))),
+        (orch_item("0b2c3d4e", &p("Blog bölümünü ekle ve eski yazıları taşı", "Add a blog section and move the old posts"), State::Waiting, 1), None),
+        (orch_item("0c3d4e5f", &p("Ödeme sayfasını sadeleştir", "Simplify the checkout page"), State::Done, 1), None),
         (Item { result: Some(p("3 kez denendi: migration testi geçmedi; users tablosundaki last_login sütunu eski kayıtlarda boş kaldı ve geri alma adımı hata verdi", "Failed after 3 attempts: the migration test did not pass; the users.last_login column stayed empty for old rows and the rollback step failed")), thread: Some("019ac1d2-demo".into()), ..item("f6b8d0e2", &p("Veritabanı göçünü yaz", "Write the database migration"), "codex", Some("gpt-6.2-astra"), Some("xhigh"), State::Failed, 3) }, None),
     ];
     let items = rows
         .into_iter()
         .map(|(item, activity)| ItemView {
-            agent_effective: item.agent.clone().unwrap_or_else(|| "codex".into()),
+            agent_effective: if orchestrator::is_orchestrator(&item) { "claude".into() } else { item.agent.clone().unwrap_or_else(|| "codex".into()) },
             // a neutral path in screenshots, not the real user folder
             work_dir: format!(r"C:\Users\you\Dawnrun\Projects\{}", item.title),
             activity,
             // the running team job has handed out 6 tasks, 3 are done
-            tasks: (item.team.is_some() && item.state == State::Running).then_some(dawnrun_core::team::TaskCounts { started: 6, done: 3, failed: 0 }),
+            tasks: if orchestrator::is_orchestrator(&item) {
+                orchestra_state(&item.id).filter(|s| !s.tasks.is_empty()).map(|s| dawnrun_core::team::TaskCounts {
+                    started: s.tasks.len() as u32,
+                    done: s.tasks.iter().filter(|t| t.status == TaskStatus::Done).count() as u32,
+                    failed: 0,
+                })
+            } else {
+                (item.team.is_some() && item.state == State::Running).then_some(dawnrun_core::team::TaskCounts { started: 6, done: 3, failed: 0 })
+            },
+            phase: orchestra_state(&item.id).and_then(|s| serde_json::to_value(s.phase).ok()).and_then(|v| v.as_str().map(str::to_string)),
             item,
         })
         .collect();
@@ -203,7 +221,18 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
             AgentTotals { agent: "antigravity".into(), runs: 1, secs: 6 * 60, tokens: Tokens { input: 50_000, cached: 300_000, output: 9_000 }, cost_usd: None, five_hour: win(0.0, 2.0), week: win(1.0, 2.0), images: 0 },
         ],
         runs,
-        orchestra: None,
+        orchestra: (id == "0c3d4e5f").then(|| orchestra_state(id)).flatten().map(|s| dawnrun_core::report::OrchestraSummary {
+            tasks: s.tasks.len() as u32,
+            done: s.tasks.len() as u32,
+            failed: 0,
+            merged: s.tasks.len() as u32,
+            waves: 4,
+            repair_rounds: s.repair_rounds,
+            branch: s.branch.clone(),
+            tests_ok: Some(true),
+            review_ok: Some(true),
+            agents: vec!["claude".into(), "codex".into(), "antigravity".into()],
+        }),
     }
 }
 
@@ -275,4 +304,165 @@ pub fn agent_statuses() -> crate::AgentStatuses {
         s.antigravity = AgentStatus { source: "none".into(), ..Default::default() };
     }
     s
+}
+
+fn demo_pool() -> Orchestra {
+    let w = |agent: Agent, model: &str, count: u32, capability: Option<Capability>| Worker { pick: Pick::new(agent, Some(model), None), count, capability };
+    Orchestra {
+        lead: Lead::Pick(Pick::new(Agent::Claude, Some("opus"), Some("high"))),
+        workers: Workers::List(vec![
+            w(Agent::Codex, "gpt-6.2-sol", 1, Some(Capability::Frontend)),
+            w(Agent::Codex, "gpt-6.2-terra", 3, None),
+            w(Agent::Antigravity, "gemini-4-hydrogen", 2, Some(Capability::Testing)),
+        ]),
+        approve_plan: false,
+        isolation: Isolation::Auto,
+        test: Some("npm test".into()),
+    }
+}
+
+fn orch_item(id: &str, title: &str, state: State, runs: u32) -> Item {
+    let mut o = demo_pool();
+    if id == "0b2c3d4e" {
+        o.approve_plan = true;
+    }
+    Item { orchestra: Some(o), ..item(id, title, "orchestrator", None, None, state, runs) }
+}
+
+fn ago(mins: i64) -> String {
+    (chrono::Local::now() - chrono::Duration::minutes(mins)).format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn plan_task(id: &str, title: &str, prompt: &str, cap: Capability, deps: &[&str], files: &[&str], size: Size) -> PlanTask {
+    PlanTask {
+        id: id.into(),
+        title: title.into(),
+        prompt: prompt.into(),
+        capability: cap,
+        depends_on: deps.iter().map(|d| d.to_string()).collect(),
+        files: files.iter().map(|f| f.to_string()).collect(),
+        size,
+    }
+}
+
+fn demo_plan() -> Plan {
+    Plan {
+        tasks: vec![
+            plan_task("schema", &p("Veri modeli ve API şeması", "Data model and API schema"), &p("Ürün, sepet ve sipariş için veri modelini ve API şemasını yaz.", "Write the data model and API schema for products, cart and orders."), Capability::Architecture, &[], &["db/schema.sql", "docs/api.md"], Size::M),
+            plan_task("api", &p("Sepet ve sipariş API'si", "Cart and orders API"), &p("Şemaya göre sepet ve sipariş uç noktalarını yaz.", "Implement the cart and order endpoints from the schema."), Capability::Backend, &["schema"], &["src/api/cart.ts", "src/api/orders.ts"], Size::L),
+            plan_task("pages", &p("Ürün sayfaları", "Product pages"), &p("Ürün listesi ve ürün ayrıntı sayfalarını yap.", "Build the product list and product detail pages."), Capability::Frontend, &["schema"], &["src/pages/products/"], Size::L),
+            plan_task("tests", &p("API testleri", "API tests"), &p("Sepet ve sipariş API'si için testleri yaz.", "Write the tests for the cart and order API."), Capability::Testing, &["api"], &["tests/api/"], Size::M),
+            plan_task("hero", &p("Ana sayfa görseli", "Landing hero artwork"), &p("Ana sayfa için üç görsel üret.", "Make three images for the landing page."), Capability::Images, &[], &["public/hero/"], Size::S),
+            plan_task("docs", &p("README ve kurulum notları", "README and setup notes"), &p("Çalıştırma ve dağıtım adımlarını README'ye yaz.", "Document how to run and deploy in the README."), Capability::Docs, &["api", "pages"], &["README.md"], Size::S),
+        ],
+        test: Some("npm test".into()),
+    }
+}
+
+type Who<'a> = (&'a str, &'a str, Option<&'a str>);
+
+fn demo_task(pt: &PlanTask, wave: u32, status: TaskStatus, who: Who, mins: Option<(i64, Option<i64>)>, merged: bool, summary: &str) -> TaskState {
+    let mut t = TaskState::from_plan(pt, wave);
+    t.status = status;
+    t.agent = Some(who.0.into());
+    t.model = Some(who.1.into());
+    t.effort = who.2.map(Into::into);
+    t.merged = merged;
+    t.summary = summary.into();
+    t.attempts = 1;
+    if let Some((from, to)) = mins {
+        t.started = Some(ago(from));
+        t.finished = to.map(ago);
+    }
+    t.branch = Some(format!("dawnrun/0a1b2c3d/{}", pt.id));
+    t
+}
+
+/// Sample orchestrator states: `0a1b2c3d` running, `0b2c3d4e` waiting for approval, `0c3d4e5f` done.
+pub fn orchestra_state(id: &str) -> Option<OrchestraState> {
+    let plan = demo_plan();
+    let by = |i: &str| plan.tasks.iter().find(|t| t.id == i).cloned().unwrap();
+    let lead = Some(Pick::new(Agent::Claude, Some("opus"), Some("high")));
+    let base = OrchestraState { version: 1, job_id: id.into(), lead, isolation: "git".into(), base: Some("4be91f0".into()), ..Default::default() };
+    match id {
+        "0a1b2c3d" => {
+            let mut hero = demo_task(&by("hero"), 0, TaskStatus::Done, ("antigravity", "gemini-4-neon", None), Some((34, Some(27))), true, &p("Üç ana sayfa görseli hazır.", "Three landing images ready."));
+            hero.substituted_from = Some(Pick::new(Agent::Codex, Some("gpt-6.2-sol"), None));
+            hero.reason = Some(p("Codex'in kotası bitti, Antigravity yapıyor", "Codex had no quota left, Antigravity does it"));
+            let terra: Who = ("codex", "gpt-6.2-terra", None);
+            let mut cart = demo_task(&by("tests"), 2, TaskStatus::Running, terra, Some((6, None)), false, "");
+            cart.id = "tests-cart".into();
+            cart.title = p("API testleri: sepet", "API tests: cart");
+            let mut orders = demo_task(&by("tests"), 2, TaskStatus::Running, terra, Some((6, None)), false, "");
+            orders.id = "tests-orders".into();
+            orders.title = p("API testleri: sipariş", "API tests: orders");
+            let mut auth = demo_task(&by("tests"), 2, TaskStatus::Done, terra, Some((6, Some(2))), true, &p("Kimlik doğrulama için 18 test geçti.", "18 auth tests pass."));
+            auth.id = "tests-auth".into();
+            auth.title = p("API testleri: kimlik doğrulama", "API tests: auth");
+            let mut docs = demo_task(&by("docs"), 3, TaskStatus::Pending, ("claude", "sonnet", None), None, false, "");
+            docs.agent = None;
+            docs.model = None;
+            docs.branch = None;
+            docs.attempts = 0;
+            Some(OrchestraState {
+                phase: Phase::Running,
+                title: p("Pastane sitesi", "Bakery site"),
+                branch: Some("dawnrun/0a1b2c3d".into()),
+                plan: Some(plan.clone()),
+                tasks: vec![
+                    demo_task(&by("schema"), 0, TaskStatus::Done, ("claude", "opus", Some("high")), Some((40, Some(33))), true, &p("Şema ve API belgesi yazıldı; 9 tablo.", "Schema and API doc written; 9 tables.")),
+                    hero,
+                    demo_task(&by("api"), 1, TaskStatus::Done, ("codex", "gpt-6.2-sol", Some("high")), Some((32, Some(14))), true, &p("Sepet ve sipariş uç noktaları hazır.", "Cart and order endpoints done.")),
+                    demo_task(&by("pages"), 1, TaskStatus::Running, ("codex", "gpt-6.2-sol", Some("high")), Some((12, None)), false, ""),
+                    cart,
+                    orders,
+                    auth,
+                    docs,
+                ],
+                started: Some(ago(42)),
+                ..base
+            })
+        }
+        "0b2c3d4e" => Some(OrchestraState { phase: Phase::AwaitingApproval, title: p("Blog bölümü", "Blog section"), plan: Some(plan), started: Some(ago(3)), ..base }),
+        "0c3d4e5f" => {
+            let who = |c: Capability| -> Who {
+                match c {
+                    Capability::Architecture => ("claude", "opus", Some("high")),
+                    Capability::Backend | Capability::Frontend => ("codex", "gpt-6.2-sol", Some("high")),
+                    Capability::Images => ("antigravity", "gemini-4-neon", None),
+                    Capability::Docs => ("claude", "sonnet", None),
+                    _ => ("codex", "gpt-6.2-terra", None),
+                }
+            };
+            let waves = [("schema", 0), ("hero", 0), ("api", 1), ("pages", 1), ("tests", 2), ("docs", 2)];
+            let mut tasks: Vec<TaskState> = waves
+                .iter()
+                .enumerate()
+                .map(|(i, (tid, w))| {
+                    let pt = by(tid);
+                    demo_task(&pt, *w, TaskStatus::Done, who(pt.capability), Some((70 - i as i64 * 9, Some(62 - i as i64 * 9))), true, &p("Tamamlandı.", "Completed."))
+                })
+                .collect();
+            let mut fix = demo_task(&by("pages"), 3, TaskStatus::Done, ("claude", "sonnet", None), Some((8, Some(4))), true, &p("İnceleyicinin bulduğu 2 sorun giderildi.", "Fixed the 2 issues the reviewer found."));
+            fix.id = "repair-1".into();
+            fix.title = p("Düzeltme: ürün sayfası erişilebilirliği", "Repair: product page accessibility");
+            fix.kind = TaskKind::Repair;
+            tasks.push(fix);
+            Some(OrchestraState {
+                phase: Phase::Done,
+                title: p("Ödeme sayfası", "Checkout page"),
+                branch: Some("dawnrun/0c3d4e5f".into()),
+                plan: Some(plan),
+                tasks,
+                repair_rounds: 1,
+                review: Some(ReviewState { round: 2, reviewer: Some(Pick::new(Agent::Codex, Some("gpt-6.2-terra"), None)), ok: true, issues: vec![] }),
+                test: Some(TestState { command: "npm test".into(), ok: true, round: 2, output: "Tests: 112 passed, 112 total".into() }),
+                summary: p("6 görev, 3 dalga; test ve inceleme geçti.", "6 tasks in 3 waves; tests and review pass."),
+                started: Some(ago(75)),
+                finished: Some(ago(2)),
+                ..base
+            })
+        }
+        _ => None,
+    }
 }

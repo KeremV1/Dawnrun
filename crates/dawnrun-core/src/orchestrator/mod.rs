@@ -184,6 +184,47 @@ impl Serialize for Workers {
     }
 }
 
+// ---------------------------------------------------------------- preview
+
+/// One pick of the new-job panel with what would really run: the pick itself when it is usable, else its
+/// substitute (same tier, another agent). `instead` None with `usable` false = nothing can stand in.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewEntry {
+    pub pick: Pick,
+    pub tier: crate::capabilities::Tier,
+    pub usable: bool,
+    pub instead: Option<Pick>,
+}
+
+/// What the new-job panel shows for an orchestra block: the lead (the automatic one is routed from the
+/// "lead" capability) and one entry per worker line. No agent is called.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub lead: Option<PreviewEntry>,
+    pub workers: Vec<PreviewEntry>,
+}
+
+fn preview_entry(p: &Pick, av: &crate::capabilities::Availability, models: &crate::capabilities::ModelLists) -> PreviewEntry {
+    let pick = p.resolve(models);
+    let usable = av.usable_for(pick.agent, pick.model.as_deref());
+    let instead = if usable { None } else { crate::capabilities::substitute(&pick, av, models) };
+    PreviewEntry { tier: pick.tier(), pick, usable, instead }
+}
+
+pub fn preview(o: &Orchestra, av: &crate::capabilities::Availability, models: &crate::capabilities::ModelLists, profiles: &crate::capabilities::Profiles) -> Preview {
+    let lead = match &o.lead {
+        Lead::Pick(p) => Some(preview_entry(p, av, models)),
+        Lead::Auto => crate::capabilities::route(profiles, Capability::Lead, av, models).map(|p| preview_entry(&p, av, models)),
+    };
+    let workers = match &o.workers {
+        Workers::Auto => Vec::new(),
+        Workers::List(list) => list.iter().map(|w| preview_entry(&w.pick, av, models)).collect(),
+    };
+    Preview { lead, workers }
+}
+
 /// For the manifest: an invalid block reads as "not set" instead of dropping the whole job.
 pub(crate) fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Orchestra>, D::Error> {
     Ok(Option::<Value>::deserialize(d)?.and_then(|v| serde_json::from_value::<Orchestra>(v).ok()))
@@ -213,6 +254,19 @@ mod tests {
         assert_eq!((w[1].count, w[1].capability), (1, Some(Capability::Testing)));
         // round trip
         assert_eq!(Orchestra::from_json(&serde_json::to_string(&o).unwrap()).unwrap(), o);
+    }
+
+    #[test]
+    fn preview_names_the_substitute_of_an_unusable_pick() {
+        use crate::capabilities::{Availability, ModelLists, Profiles};
+        let models = ModelLists { codex: vec!["gpt-6.2-sol".into(), "gpt-6.2-terra".into()], claude: vec!["opus".into(), "sonnet".into()], antigravity: vec![] };
+        let o = Orchestra::from_json(r#"{"workers":[{"agent":"codex","model":"terra","count":3},{"agent":"claude","model":"sonnet"}]}"#).unwrap();
+        let all = preview(&o, &Availability::all_usable(), &models, &Profiles::default());
+        assert!(all.lead.is_some() && all.workers.iter().all(|w| w.usable && w.instead.is_none()));
+        let no_codex = preview(&o, &Availability::all_usable().without(Agent::Codex), &models, &Profiles::default());
+        assert!(!no_codex.workers[0].usable);
+        assert_eq!(no_codex.workers[0].instead.as_ref().map(|p| p.agent), Some(Agent::Claude));
+        assert!(no_codex.workers[1].usable);
     }
 
     #[test]

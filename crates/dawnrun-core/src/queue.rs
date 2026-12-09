@@ -543,7 +543,7 @@ struct Engine<'a> {
 
 /// The agent whose colour and quota lane an orchestrator job shows: the lead the user named, else the first
 /// pick of the lead capability.
-fn orchestrator_lead_hint(it: &Item, settings: &Settings) -> Agent {
+pub fn orchestrator_lead_hint(it: &Item, settings: &Settings) -> Agent {
     match it.orchestra.as_ref().map(|o| &o.lead) {
         Some(orchestrator::Lead::Pick(p)) => p.agent,
         _ => settings.capabilities.get(crate::capabilities::Capability::Lead).first().map_or(Agent::Claude, |p| p.agent),

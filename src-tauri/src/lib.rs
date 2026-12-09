@@ -74,6 +74,8 @@ pub struct ItemView {
     pub activity: Option<String>,
     /// Team jobs: tasks handed to teammates in the current run and how many ended.
     pub tasks: Option<dawnrun_core::team::TaskCounts>,
+    /// Orchestrator jobs: where the job is ("planning", "awaitingApproval", "running", ...).
+    pub phase: Option<String>,
     pub work_dir: String,
 }
 
@@ -284,9 +286,26 @@ fn snapshot(dir: String) -> Result<Snapshot, String> {
             } else {
                 None
             };
-            let tasks = item.team.as_ref().map(|_| dawnrun_core::team::task_counts(&qp, &item.id)).filter(|c| c.started > 0);
+            let mut tasks = item.team.as_ref().map(|_| dawnrun_core::team::task_counts(&qp, &item.id)).filter(|c| c.started > 0);
+            let mut phase = None;
+            let mut agent_effective = item.agent.clone().unwrap_or_else(|| "codex".into());
+            if dawnrun_core::orchestrator::is_orchestrator(&item) {
+                // the row wears the lead's colour; its bar counts the plan's tasks
+                agent_effective = dawnrun_core::queue::orchestrator_lead_hint(&item, &dawnrun_core::defaults::Settings::load(&qp)).key().to_string();
+                if let Some(st) = dawnrun_core::orchestrator::read_state(&qp, &item.id) {
+                    use dawnrun_core::orchestrator::schedule::TaskStatus;
+                    let n = |f: &dyn Fn(TaskStatus) -> bool| st.tasks.iter().filter(|t| f(t.status)).count() as u32;
+                    tasks = (!st.tasks.is_empty()).then(|| dawnrun_core::team::TaskCounts {
+                        started: st.tasks.len() as u32,
+                        done: n(&|s| s == TaskStatus::Done),
+                        failed: n(&|s| matches!(s, TaskStatus::Failed | TaskStatus::Skipped)),
+                    });
+                    phase = serde_json::to_value(st.phase).ok().and_then(|v| v.as_str().map(str::to_string));
+                }
+            }
             ItemView {
-                agent_effective: item.agent.clone().unwrap_or_else(|| "codex".into()),
+                agent_effective,
+                phase,
                 work_dir: manifest::work_dir(&qp, &item).to_string_lossy().into_owned(),
                 activity,
                 tasks,
@@ -329,7 +348,16 @@ fn retry_item(dir: String, id: String, fresh: bool) -> Result<(), String> {
     if demo::enabled() {
         return Err(t("demo.retry"));
     }
-    manifest::retry(&queue(&dir)?, &id, fresh).map_err(|e| e.to_string())
+    let qp = queue(&dir)?;
+    if fresh {
+        // a fresh start of an orchestrator job drops its leftover worktrees and task branches (the result branch stays)
+        if let Ok((it, folder)) = job_folder(&qp, &id) {
+            if dawnrun_core::orchestrator::is_orchestrator(&it) {
+                dawnrun_core::orchestrator::cleanup_job(&it, &folder);
+            }
+        }
+    }
+    manifest::retry(&qp, &id, fresh).map_err(|e| e.to_string())
 }
 
 /// Run summary of a finished job (time, tokens, cost, quota), read from its logs.
@@ -1228,7 +1256,65 @@ fn remove_attachment(dir: String, id: String, name: String) -> Result<(), String
 
 #[tauri::command]
 fn remove_item(dir: String, id: String) -> Result<bool, String> {
-    manifest::remove(&queue(&dir)?, &id).map_err(|e| e.to_string())
+    let qp = queue(&dir)?;
+    let orchestrator = job_folder(&qp, &id).ok().filter(|(it, _)| dawnrun_core::orchestrator::is_orchestrator(it));
+    let removed = manifest::remove(&qp, &id).map_err(|e| e.to_string())?;
+    // an orchestrator job leaves no worktrees or task branches behind (its result branch stays)
+    if let Some((it, folder)) = orchestrator {
+        dawnrun_core::orchestrator::cleanup_job(&it, &folder);
+    }
+    Ok(removed)
+}
+
+/// The orchestration state of a job (plan, waves, tasks, review, test); null before it has one.
+#[tauri::command]
+fn orchestra_state(dir: String, id: String) -> Result<Option<dawnrun_core::orchestrator::OrchestraState>, String> {
+    if demo::enabled() {
+        return Ok(demo::orchestra_state(&id));
+    }
+    Ok(dawnrun_core::orchestrator::read_state(&queue(&dir)?, &id))
+}
+
+/// Approves a job's plan, optionally with the user's edits (validated here; an invalid plan is an error).
+#[tauri::command]
+fn orchestra_approve(dir: String, id: String, plan: Option<dawnrun_core::orchestrator::plan::Plan>) -> Result<(), String> {
+    if demo::enabled() {
+        return plan.as_ref().map_or(Ok(()), dawnrun_core::orchestrator::plan::validate);
+    }
+    dawnrun_core::orchestrator::approve_plan(&queue(&dir)?, &id, plan)
+}
+
+/// Rejects a job's plan; the job ends as failed ("plan rejected") with the reason.
+#[tauri::command]
+fn orchestra_reject(dir: String, id: String, reason: Option<String>) -> Result<(), String> {
+    if demo::enabled() {
+        return Ok(());
+    }
+    dawnrun_core::orchestrator::reject_plan(&queue(&dir)?, &id, reason.as_deref())
+}
+
+/// What a new orchestrator job would run: the lead and every worker line, with a substitute for a pick
+/// that cannot be used now. Reads the last agent check (no new one) and the quota files; calls no agent.
+#[tauri::command]
+fn orchestra_preview(dir: String, orchestra: dawnrun_core::orchestrator::Orchestra, cache: tauri::State<'_, AgentStatusCache>) -> Result<dawnrun_core::orchestrator::Preview, String> {
+    use dawnrun_core::capabilities::{Availability, ModelLists};
+    use dawnrun_core::{defaults::Settings, queue::Agent};
+    let qp = queue(&dir)?;
+    let statuses = if demo::enabled() { Some(demo::agent_statuses()) } else { cache.0.lock().map_err(|e| e.to_string())?.as_ref().map(|(_, _, s)| s.clone()) };
+    let ready: Vec<(Agent, bool)> = statuses
+        .map(|s| {
+            [(Agent::Codex, s.codex), (Agent::Claude, s.claude), (Agent::Antigravity, s.antigravity)]
+                .into_iter()
+                .map(|(a, st)| (a, st.installed && !st.custom_path_invalid && st.signed_in != Some(false) && st.plan_ok != Some(false)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (av, profiles) = if demo::enabled() {
+        (Availability::from_data(&Settings::default(), &ready, &[], chrono::Local::now()), dawnrun_core::capabilities::Profiles::default())
+    } else {
+        (Availability::load(&qp, &ready), Settings::load(&qp).capabilities)
+    };
+    Ok(dawnrun_core::orchestrator::preview(&orchestra, &av, &ModelLists::load(&qp), &profiles))
 }
 
 /// Model lists for the job panel (Codex live, Claude aliases, Antigravity families). Runs off the UI thread.
@@ -1445,7 +1531,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     builder
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, agent_action_plan, agent_action, capability_defaults, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, orchestra_state, orchestra_approve, orchestra_reject, orchestra_preview, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, agent_action_plan, agent_action, capability_defaults, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }
