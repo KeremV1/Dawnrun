@@ -17,7 +17,7 @@ type State = 'waiting' | 'running' | 'done' | 'failed';
 interface Item {
   id: string; file: string; title: string; agent: string | null; model: string | null; effort: string | null; cwd: string | null;
   state: State; thread: string | null; runs: number; fails: number; added: string | null; started: string | null; ended: string | null;
-  result: string | null; attachments: string[]; team?: Team | null; handed_from?: string | null; orchestra?: unknown | null;
+  result: string | null; attachments: string[]; team?: Team | null; handed_from?: string | null; orchestra?: unknown | null; phase?: PhaseName | null;
   agentEffective: Agent; activity: string | null; workDir: string;
   tasks: { started: number; done: number; failed: number } | null;
 }
@@ -682,6 +682,15 @@ function modelChip(it: Item) {
   const known = id ? models?.[a]?.find((m) => m.id === id) : undefined;
   const name = known?.name ?? id ?? t('model.default');
   const effort = it.effort ?? defaultEffort;
+  if (isOrch(it)) {
+    const cfg = orchOf(it.orchestra);
+    const lead = cfg.lead === 'auto' ? t('orch.autoShort') : capModelName(cfg.lead.agent, cfg.lead.model);
+    const c = el('span', 'chip orch');
+    c.append(el('i', 'dot orch'), el('span', '', t('orch.chip', { name: lead })));
+    c.title = [t('orch.name'), `${t('orch.lead')}: ${cfg.lead === 'auto' ? t('orch.autoCaps') : pickName(cfg.lead)}`,
+      ...(cfg.workers === 'auto' ? [`${t('orch.workers')}: ${t('orch.autoCaps')}`] : cfg.workers.map((w) => `${pickName(w)} ×${w.count}`))].join('\n');
+    return c;
+  }
   const roles = it.team?.roles ?? [];
   if (roles.length) {
     // a team job: say so first, then who leads
@@ -703,10 +712,17 @@ function modelChip(it: Item) {
 function stateBadge(it: Item) {
   const b = el('span');
   const mk = (cls: string, text: string) => { b.className = `badge ${cls}`; b.append(el('span', '', text)); b.title = text; };
+  if (isOrch(it) && it.phase === 'awaitingApproval' && it.state !== 'done' && it.state !== 'failed') {
+    // a button of its own: the plan waits for the user
+    const btn = el('button', 'badge warn plan-badge'); btn.append(el('span', '', `📋 ${t('orch.planReady')}`)); btn.title = t('orch.planReadyTip');
+    btn.onpointerdown = (e) => e.stopPropagation();
+    btn.onclick = (e) => { e.stopPropagation(); void openPlanFor(it); };
+    return btn;
+  }
   switch (it.state) {
     case 'done': mk('ok', t('job.status.done')); break;
     case 'failed': mk('bad', it.result ? t('job.status.failedWith', { result: it.result }) : t('job.status.failed')); break;
-    case 'running': mk('run', `▶  ${it.activity ?? t('job.status.running')}`); break;
+    case 'running': mk('run', `▶  ${it.activity ?? (isOrch(it) && it.phase ? phaseText(it.phase) : t('job.status.running'))}`); break;
     default: mk('idle', !isOn(it.agentEffective) ? t('job.status.agentOff', { agent: AGENT_NAME[it.agentEffective] }) : it.thread ? t('job.status.partial') : t('job.status.waiting'));
   }
   return b;
@@ -730,7 +746,7 @@ function progressBar(it: Item) {
   bar.append(f); return bar;
 }
 function renderRows(items: Item[]) {
-  const key = JSON.stringify([models ? 1 : 0, settings.guide, items.map((i) => [i.id, i.state, i.agent, i.model, i.effort, i.activity, i.runs, i.title, i.attachments.length, i.team?.roles.length ?? 0, i.tasks?.started ?? 0, i.tasks?.done ?? 0, i.tasks?.failed ?? 0, i.handed_from ?? ''])]);
+  const key = JSON.stringify([models ? 1 : 0, settings.guide, items.map((i) => [i.id, i.state, i.agent, i.model, i.effort, i.activity, i.runs, i.title, i.attachments.length, i.team?.roles.length ?? 0, i.tasks?.started ?? 0, i.tasks?.done ?? 0, i.tasks?.failed ?? 0, i.handed_from ?? '', i.phase ?? ''])]);
   if (key === lastRowsKey || dragging) return;
   lastRowsKey = key;
   const host = $('rows');
@@ -812,7 +828,7 @@ function renderEvents(events: EventView[]) {
 interface ModelInfo { id: string; name: string; description: string; efforts: string[]; defaultEffort: string | null; isDefault: boolean; group?: 'gemini' | 'thirdParty' }
 type ListSource = 'live' | 'cache' | 'none';
 interface ModelLists { codex: ModelInfo[]; claude: ModelInfo[]; antigravity: ModelInfo[]; codexSource: ListSource; claudeSource: ListSource; antigravitySource: ListSource }
-interface Patch { agent?: string | null; model?: string | null; effort?: string | null; cwd?: string | null; team?: Team | null }
+interface Patch { agent?: string | null; model?: string | null; effort?: string | null; cwd?: string | null; team?: Team | null; orchestra?: OrchConfig | null }
 interface Role { name: string; agent: Agent; model: string | null; effort: string | null }
 interface Team { roles: Role[] }
 interface Template { name: string; roles: Role[] }
@@ -1476,7 +1492,7 @@ interface RunStats {
   tokens: Tokens; cost_usd: number | null; five_hour: Window2; week: Window2; images: number; last_text: string; ok: boolean;
 }
 interface AgentTotals { agent: Agent; runs: number; secs: number; tokens: Tokens; cost_usd: number | null; five_hour: Window2; week: Window2; images: number }
-interface JobReport { id: string; title: string; wall_secs: number | null; idle_secs: number; work_secs: number; peak_parallel: number; runs: RunStats[]; totals: AgentTotals[] }
+interface JobReport { id: string; title: string; wall_secs: number | null; idle_secs: number; work_secs: number; peak_parallel: number; runs: RunStats[]; totals: AgentTotals[]; orchestra?: OrchSummary | null }
 
 function dur(secs: number): string {
   const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
@@ -1514,6 +1530,7 @@ function reportSection(it: Item) {
     tile(t('report.parallel'), r.peak_parallel > 1 ? tp('report.nAgents', r.peak_parallel) : t('report.oneAgent'), t('report.peak'));
     tile(t('report.tokens'), tok(total), t('report.incCache'));
     sec.append(tiles);
+    if (r.orchestra) sec.append(orchReport(r.orchestra));
 
     for (const tt of r.totals) {
       const row = el('div', `agent-sum ${tt.agent}`);
@@ -1552,6 +1569,405 @@ function reportSection(it: Item) {
     }
   }).catch((e) => { h.lastElementChild!.textContent = t('report.unreadable', { err: String(e) }); });
   return sec;
+}
+
+// ---------------------------------------------------------------- orchestrator
+type Tier = 'strong' | 'balanced' | 'fast';
+interface OrchPick { agent: Agent; model: string | null; effort: string | null }
+interface OrchWorker extends OrchPick { count: number; capability: CapKey | null }
+interface OrchConfig { lead: 'auto' | OrchPick; workers: 'auto' | OrchWorker[]; approvePlan: boolean; isolation: 'auto' | 'shared'; test: string | null }
+/** The most tasks one worker line may run at the same time (the same limit as `orchestrator::MAX_COUNT` in the core). */
+const MAX_WORKER_COUNT = 6;
+const WORK_KEYS: CapKey[] = ['architecture', 'frontend', 'backend', 'testing', 'review', 'images', 'audioVideo', 'research', 'docs'];
+const isOrch = (it: Item) => it.agent === 'orchestrator';
+const newOrch = (): OrchConfig => ({ lead: 'auto', workers: 'auto', approvePlan: false, isolation: 'auto', test: null });
+const firstUsable = (): Agent => AGENTS.find((a) => capUsable(settings, a)) ?? 'claude';
+
+/** The block as the Rust side writes it (model/effort may be missing) made into a complete config. */
+function orchOf(raw: unknown): OrchConfig {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pick = (v: any): OrchPick => ({ agent: AGENTS.includes(v?.agent) ? v.agent : 'claude', model: v?.model ?? null, effort: v?.effort ?? null });
+  return {
+    lead: r.lead && typeof r.lead === 'object' ? pick(r.lead) : 'auto',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    workers: Array.isArray(r.workers) && r.workers.length ? r.workers.map((w: any) => ({ ...pick(w), count: Math.min(MAX_WORKER_COUNT, Math.max(1, Number(w.count) || 1)), capability: w.capability ?? null })) : 'auto',
+    approvePlan: !!r.approvePlan,
+    isolation: r.isolation === 'shared' ? 'shared' : 'auto',
+    test: typeof r.test === 'string' && r.test.trim() ? r.test : null,
+  };
+}
+
+interface PreviewPick { agent: Agent; model?: string | null; effort?: string | null }
+interface PreviewEntry { pick: PreviewPick; tier: Tier; usable: boolean; instead: PreviewPick | null }
+interface PreviewRoute { capability: CapKey; pick: PreviewPick; tier: Tier; substitutedFrom: PreviewPick | null; byLead: boolean }
+interface OrchPreview { lead: PreviewEntry | null; workers: PreviewEntry[]; routes: PreviewRoute[] }
+const previewCache = new Map<string, { at: number; p: Promise<OrchPreview | null> }>();
+/** What would run for this pool (no agent is called); answers are reused for 20 seconds. */
+function orchPreview(cfg: OrchConfig): Promise<OrchPreview | null> {
+  const key = JSON.stringify([cfg.lead, cfg.workers]);
+  const hit = previewCache.get(key);
+  if (hit && Date.now() - hit.at < 20000) return hit.p;
+  const p = invoke<OrchPreview>('orchestra_preview', { dir, orchestra: cfg }).catch(() => null);
+  previewCache.set(key, { at: Date.now(), p });
+  return p;
+}
+/** "Codex · Terra · High" with family words completed ("terra" -> the newest Terra). */
+function pickName(p: PreviewPick): string {
+  const effort = p.effort && !noEffort(p.agent, modelEfforts(p.agent, p.model ?? null)) ? EFFORT_NAME[p.effort] ?? p.effort : '';
+  return [AGENT_NAME[p.agent], capModelName(p.agent, p.model ?? null), effort].filter(Boolean).join(' · ');
+}
+
+/** The orchestrator's settings in the new-job panel and in a job's panel. `persist` saves the config after a change. */
+function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HTMLElement {
+  const host = el('div', 'orch-editor');
+  let paints: ((p: OrchPreview) => void)[] = [];
+  const commit = () => { persist(); draw(); };
+  const fixEffort = (x: OrchPick) => { if (x.effort && !modelEfforts(x.agent, x.model).includes(x.effort)) x.effort = null; };
+
+  /** One pick (agent, model, effort) with its tier and "instead" line. */
+  const pickRow = (x: OrchPick, extra: HTMLElement[], remove: (() => void) | null) => {
+    const row = el('div', `orch-row ${x.agent}`);
+    const line = el('div', 'orch-line');
+    line.append(
+      agentSeg(x.agent, (a) => { x.agent = a; x.model = null; fixEffort(x); commit(); }, true),
+      modelSelect(x.agent, x.model, (m) => { x.model = m; fixEffort(x); commit(); }),
+      effortSelect(modelEfforts(x.agent, x.model), x.effort, (e) => { x.effort = e; persist(); }, x.agent),
+      ...extra,
+    );
+    if (remove) { const del = el('button', 'icon-btn', '✕'); del.title = t('orch.removeWorker'); del.onclick = remove; line.append(del); }
+    const meta = el('div', 'orch-meta small muted');
+    row.append(line, meta);
+    const paint = (e: PreviewEntry | null | undefined) => {
+      meta.replaceChildren();
+      row.classList.toggle('faded', !!e && !e.usable);
+      if (!e) return;
+      meta.append(el('span', `tier ${e.tier}`, t(`orch.tier.${e.tier}` as MessageKey)));
+      if (!e.usable) meta.append(el('span', 'instead', e.instead ? t('orch.instead', { who: pickName(e.instead) }) : t('orch.noInstead')));
+    };
+    return { row, paint };
+  };
+
+  const leadBlock = () => {
+    const lead = cfg.lead === 'auto' ? null : cfg.lead;
+    const sec = optionRow(t('orch.lead'), t('orch.leadHint'), (o) => {
+      o.append(opt(t('orch.autoCaps'), !lead, null, () => { if (lead) { cfg.lead = 'auto'; commit(); } }, t('orch.autoLeadTip')));
+      o.append(opt(t('orch.pickOne'), !!lead, null, () => { if (!lead) { cfg.lead = { agent: firstUsable(), model: null, effort: null }; commit(); } }));
+    });
+    if (lead) {
+      const r = pickRow(lead, [], null);
+      sec.append(r.row);
+      paints.push((p) => r.paint(p.lead));
+    } else {
+      const line = el('div', 'orch-meta small muted');
+      sec.append(line);
+      paints.push((p) => { line.textContent = p.lead ? t('orch.nowLead', { who: pickName(p.lead.instead ?? p.lead.pick) }) : ''; });
+    }
+    return sec;
+  };
+
+  const workersBlock = () => {
+    const list = cfg.workers === 'auto' ? null : cfg.workers;
+    const sec = optionRow(t('orch.workers'), t('orch.workersHint'), (o) => {
+      o.append(opt(t('orch.autoCaps'), !list, null, () => { if (list) { cfg.workers = 'auto'; commit(); } }, t('orch.autoWorkersTip')));
+      o.append(opt(t('orch.pickWorkers'), !!list, null, () => { if (!list) { cfg.workers = [{ agent: firstUsable(), model: null, effort: null, count: 1, capability: null }]; commit(); } }));
+    });
+    if (!list) { sec.append(el('p', 'pick-desc', t('orch.autoWorkersDesc'))); return sec; }
+    const rows = el('div', 'orch-rows');
+    list.forEach((w, i) => {
+      const stepper = el('div', 'stepper');
+      const dec = el('button', '', '−'); dec.title = t('orch.fewer'); dec.disabled = w.count <= 1;
+      const inc = el('button', '', '+'); inc.title = t('orch.more'); inc.disabled = w.count >= MAX_WORKER_COUNT;
+      const num = el('span', 'count', `×${w.count}`); num.title = t('orch.countTip');
+      dec.onclick = () => { w.count -= 1; commit(); };
+      inc.onclick = () => { w.count += 1; commit(); };
+      stepper.append(dec, num, inc);
+      const cap = el('select', 'role-select'); cap.title = t('orch.capTip');
+      cap.append(new Option(t('orch.anyWork'), ''));
+      for (const k of WORK_KEYS) cap.append(new Option(t(`caps.${k}` as MessageKey), k));
+      cap.value = w.capability ?? '';
+      cap.onchange = () => { w.capability = (cap.value || null) as CapKey | null; persist(); };
+      const r = pickRow(w, [stepper, cap], () => { list.splice(i, 1); if (!list.length) cfg.workers = 'auto'; commit(); });
+      rows.append(r.row);
+      paints.push((p) => r.paint(p.workers[i]));
+    });
+    const total = list.reduce((n, w) => n + w.count, 0);
+    const add = el('button', 'btn-sm', t('orch.addWorker'));
+    add.onclick = () => { list.push({ agent: firstUsable(), model: null, effort: null, count: 1, capability: null }); commit(); };
+    const foot = el('div', 'orch-foot'); foot.append(add, el('span', 'muted small', tp('orch.poolTotal', total)));
+    sec.append(rows, foot);
+    return sec;
+  };
+
+  const optionsBlock = () => {
+    const sec = el('div', 'orch-options');
+    const ap = el('div', 'orch-opt');
+    const text = el('div', 'set-text'); text.append(el('div', 'set-label', t('orch.approve')), el('div', 'set-desc', t('orch.approveHint')));
+    ap.append(text, toggle(cfg.approvePlan, t('orch.approve'), (v) => { cfg.approvePlan = v; commit(); }));
+    sec.append(ap);
+    sec.append(optionRow(t('orch.isolation'), t('orch.isolationHint'), (o) => {
+      o.append(opt(t('orch.iso.auto'), cfg.isolation === 'auto', null, () => { cfg.isolation = 'auto'; commit(); }, t('orch.iso.autoTip')));
+      o.append(opt(t('orch.iso.shared'), cfg.isolation === 'shared', null, () => { cfg.isolation = 'shared'; commit(); }, t('orch.iso.sharedTip')));
+    }));
+    sec.append(optionRow(t('orch.test'), t('orch.testHint'), (o) => {
+      const input = el('input', 'dlg-input orch-test'); input.placeholder = t('orch.testPh'); input.value = cfg.test ?? ''; input.maxLength = 300;
+      input.onchange = () => { cfg.test = input.value.trim() || null; persist(); };
+      o.append(input);
+    }));
+    return sec;
+  };
+
+  function draw() {
+    paints = [];
+    host.replaceChildren(leadBlock(), workersBlock(), optionsBlock());
+    if (!editable) host.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>('button, select, input').forEach((n) => (n.disabled = true));
+    void orchPreview(cfg).then((p) => { if (p) paints.forEach((f) => f(p)); });
+  }
+  draw();
+  return host;
+}
+
+// ---- state of a running job
+type TaskStatusName = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+type PhaseName = 'planning' | 'awaitingApproval' | 'running' | 'verifying' | 'done' | 'failed' | 'stopped' | 'rejected';
+interface OrchTask {
+  id: string; title: string; capability: CapKey | null; dependsOn: string[]; files: string[]; size: 's' | 'm' | 'l';
+  kind: 'plan' | 'retry' | 'repair' | 'conflict'; status: TaskStatusName; wave: number; agent: string | null; model: string | null; effort: string | null;
+  substitutedFrom: PreviewPick | null; reason: string | null; started: string | null; finished: string | null; branch: string | null;
+  merged: boolean; summary: string; attempts: number; prompt: string;
+}
+interface OrchPlanTask { id: string; title: string; prompt: string; capability: CapKey; dependsOn: string[]; files: string[]; size: 's' | 'm' | 'l' }
+interface OrchPlan { tasks: OrchPlanTask[]; test?: string | null }
+interface OrchState {
+  jobId: string; title: string; phase: PhaseName; lead: PreviewPick | null; isolation: string; branch: string | null; plan: OrchPlan | null;
+  tasks: OrchTask[]; repairRounds: number; review: { round: number; reviewer: PreviewPick | null; ok: boolean; issues: string[] } | null;
+  test: { command: string; ok: boolean; round: number; output: string } | null; summary: string; error: string | null; note: string | null;
+}
+const PHASE_LIVE: PhaseName[] = ['planning', 'running', 'verifying'];
+const PHASE_BADGE: Record<PhaseName, string> = { planning: 'run', awaitingApproval: 'warn', running: 'run', verifying: 'run', done: 'ok', failed: 'bad', stopped: 'idle', rejected: 'bad' };
+/** Tasks whose summary is open; it survives the section's redraws. */
+const orchOpen = new Set<string>();
+const parseLocal = (s: string | null) => (s ? new Date(s.replace(' ', 'T')) : null);
+const phaseText = (p: PhaseName) => t(`orch.phase.${p}` as MessageKey);
+
+function copyButton(value: string): HTMLButtonElement {
+  const b = el('button', 'btn-sm', t('orch.copy')); b.title = t('orch.copyTip');
+  b.onclick = () => { void navigator.clipboard.writeText(value).then(() => toast(t('orch.copied', { v: value })), () => toast(t('orch.copyFailed'))); };
+  return b;
+}
+
+function taskCard(tk: OrchTask): HTMLElement {
+  const card = el('div', `otask ${tk.status}${tk.agent ? ' ' + tk.agent : ''}${orchOpen.has(tk.id) ? ' open' : ''}`);
+  const top = el('div', 'otask-top');
+  const sdot = el('i', `sdot ${tk.status}`); sdot.title = t(`orch.status.${tk.status}` as MessageKey);
+  const title = el('span', 'otask-title ellipsis', tk.title); title.title = tk.title;
+  top.append(sdot, title);
+  if (tk.kind !== 'plan') top.append(el('span', 'tag', t(`orch.kind.${tk.kind}` as MessageKey)));
+  if (tk.capability) top.append(el('span', 'tag soft', t(`caps.${tk.capability}` as MessageKey)));
+  const who = el('span', `chip ${tk.agent ?? ''}`);
+  if (tk.agent) {
+    const a = tk.agent as Agent;
+    who.append(el('i', `dot ${a}`), el('span', '', pickName({ agent: a, model: tk.model, effort: tk.effort }).replace(`${AGENT_NAME[a]} · `, '')));
+    who.title = pickName({ agent: a, model: tk.model, effort: tk.effort });
+  } else { who.className = 'muted small'; who.textContent = t('orch.notAssigned'); }
+  top.append(who);
+  const s = parseLocal(tk.started), e = parseLocal(tk.finished);
+  if (s && !Number.isNaN(s.getTime())) top.append(el('span', 'otask-dur muted small', dur(Math.max(0, Math.round(((e ?? new Date()).getTime() - s.getTime()) / 1000)))));
+  if (tk.attempts > 1) top.append(el('span', 'muted small', t('orch.tries', { n: tk.attempts })));
+  if (tk.merged) { const m = el('span', 'merged', '✓'); m.title = t('orch.mergedTip'); top.append(m); }
+  card.append(top);
+  if (tk.substitutedFrom) {
+    const n = el('div', 'otask-note small muted', `↪ ${t('orch.insteadOf', { who: pickName(tk.substitutedFrom) })}${tk.reason ? ` · ${tk.reason}` : ''}`);
+    card.append(n);
+  }
+  const detail = el('div', 'otask-detail small');
+  detail.append(el('p', '', tk.summary || t('orch.noSummary')));
+  if (tk.files.length) detail.append(el('p', 'muted', `${t('orch.files')}: ${tk.files.join(', ')}`));
+  if (tk.branch) detail.append(el('code', 'path', tk.branch));
+  card.append(detail);
+  top.classList.add('clickable');
+  top.onclick = () => { if (orchOpen.has(tk.id)) orchOpen.delete(tk.id); else orchOpen.add(tk.id); card.classList.toggle('open'); };
+  return card;
+}
+
+function paintOrchRun(sec: HTMLElement, it: Item, st: OrchState | null) {
+  sec.replaceChildren();
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('orch.run.cap')));
+  if (st) { const b = el('span', `badge ${PHASE_BADGE[st.phase]}`); b.append(el('span', '', phaseText(st.phase))); h.append(b); }
+  sec.append(h);
+  sec.dataset.live = st && PHASE_LIVE.includes(st.phase) ? '1' : '';
+  if (!st) { sec.append(el('p', 'pick-desc', t('orch.noState'))); return; }
+  const unfinished = st.tasks.filter((x) => x.status === 'pending' || x.status === 'running');
+  const waves = st.tasks.reduce((n, x) => Math.max(n, x.wave + 1), 0);
+  const cur = unfinished.length ? Math.min(...unfinished.map((x) => x.wave)) + 1 : waves;
+  const desc: Partial<Record<PhaseName, string>> = {
+    planning: t('orch.desc.planning', { who: st.lead ? pickName(st.lead) : '…' }),
+    awaitingApproval: t('orch.desc.awaiting'),
+    running: waves ? t('orch.desc.running', { wave: cur, waves, done: st.tasks.filter((x) => x.status === 'done').length, total: st.tasks.length }) : t('orch.desc.planning', { who: st.lead ? pickName(st.lead) : '…' }),
+    verifying: t('orch.desc.verifying'),
+  };
+  if (desc[st.phase]) sec.append(el('p', 'pick-desc', desc[st.phase]));
+  if (st.phase === 'awaitingApproval' && st.plan) {
+    const go = el('button', 'primary', t('orch.planReady')); go.title = t('orch.planReadyTip');
+    go.onclick = () => showPlan(it, st);
+    sec.append(go);
+  }
+  const facts = el('div', 'orch-facts');
+  const fact = (label: string, value: Node | string) => { const f = el('div', 'field'); f.append(el('span', '', label), typeof value === 'string' ? el('code', '', value) : value); facts.append(f); };
+  if (st.lead) fact(t('orch.lead'), pickName(st.lead));
+  fact(t('orch.isolation'), t(st.isolation === 'git' ? 'orch.how.git' : 'orch.how.shared'));
+  if (st.branch) { const w = el('span', 'branch-line'); w.append(el('code', '', st.branch), copyButton(st.branch)); fact(t('orch.branch'), w); }
+  sec.append(facts);
+
+  const byWave = new Map<number, OrchTask[]>();
+  for (const tk of st.tasks) byWave.set(tk.wave, [...(byWave.get(tk.wave) ?? []), tk]);
+  for (const [w, list] of [...byWave.entries()].sort((a, b) => a[0] - b[0])) {
+    const wh = el('div', 'wave-head');
+    wh.append(el('strong', '', t('orch.wave', { n: w + 1 })), el('span', 'muted small', t('orch.waveCount', { done: list.filter((x) => x.status === 'done').length, total: list.length })));
+    sec.append(wh);
+    const cards = el('div', 'otasks');
+    for (const tk of list) cards.append(taskCard(tk));
+    sec.append(cards);
+  }
+
+  if (st.test || st.review || st.repairRounds) {
+    const v = el('div', 'orch-verify');
+    if (st.test) {
+      const line = el('div', `vline ${st.test.ok ? 'ok' : 'bad'}`, `${st.test.ok ? '✓' : '✕'} ${t('orch.testLine', { cmd: st.test.command, result: t(st.test.ok ? 'orch.pass' : 'orch.fail') })}`);
+      v.append(line);
+      if (!st.test.ok && st.test.output) v.append(el('pre', 'orch-out', st.test.output));
+    }
+    if (st.review) {
+      const rv = st.review;
+      v.append(el('div', `vline ${rv.ok ? 'ok' : 'bad'}`, `${rv.ok ? '✓' : '✕'} ${t('orch.reviewLine', { who: rv.reviewer ? pickName(rv.reviewer) : '—', result: rv.ok ? t('orch.review.ok') : tp('orch.review.issues', rv.issues.length) })}`));
+      if (!rv.ok && rv.issues.length) { const ul = el('ul', 'agent-sum-list'); for (const i of rv.issues) ul.append(el('li', '', i)); v.append(ul); }
+    }
+    if (st.repairRounds) v.append(el('div', 'vline muted', t('orch.repairs', { n: st.repairRounds })));
+    sec.append(v);
+  }
+  const msg = st.error || st.summary;
+  if (msg) {
+    const box = el('div', `result ${st.error || st.phase === 'failed' || st.phase === 'rejected' ? 'bad' : 'ok'}`);
+    box.append(el('p', '', msg)); sec.append(box);
+  }
+}
+
+/** The live section of an orchestrator job's panel: loads the state now and again whenever it is polled. */
+function orchRunSection(it: Item): HTMLElement {
+  const sec = el('section', 'pick orch-run'); sec.dataset.id = it.id;
+  void refreshOrchRun(sec, it);
+  return sec;
+}
+async function refreshOrchRun(sec: HTMLElement, it: Item) {
+  let st: OrchState | null = null;
+  try { st = await invoke<OrchState | null>('orchestra_state', { dir, id: it.id }); } catch (e) { if (!sec.dataset.sig) sec.append(el('p', 'pick-desc', t('orch.readFailed', { err: String(e) }))); return; }
+  // running tasks show their time, so a live section is drawn again every 10 s even when nothing else changed
+  const sig = JSON.stringify(st) + (st && PHASE_LIVE.includes(st.phase) ? Math.floor(Date.now() / 10000) : '');
+  if (sig === sec.dataset.sig) return;
+  sec.dataset.sig = sig;
+  paintOrchRun(sec, it, st);
+}
+function pollOrchestra() {
+  const sec = document.querySelector<HTMLElement>('.drawer .orch-run');
+  if (!sec || $('drawer').hidden) return;
+  const it = snap?.items.find((i) => i.id === sec.dataset.id);
+  if (it && (sec.dataset.live === '1' || !sec.dataset.sig)) void refreshOrchRun(sec, it);
+}
+
+// ---- plan approval
+const SIZE_NAME = { s: 'S', m: 'M', l: 'L' } as const;
+function showPlan(it: Item, st: OrchState) {
+  const plan: OrchPlan = JSON.parse(JSON.stringify(st.plan ?? { tasks: [] }));
+  const original = JSON.stringify(plan);
+  let routes: PreviewRoute[] = [];
+  const body = el('div', 'plan-body');
+  const errBox = el('div', 'plan-error', ''); errBox.hidden = true;
+  const list = el('div', 'plan-list');
+  const reason = el('input', 'dlg-input plan-reason'); reason.placeholder = t('orch.plan.reasonPh'); reason.maxLength = 300;
+  const waveOf = (id: string, seen = new Set<string>()): number => {
+    const tk = plan.tasks.find((x) => x.id === id);
+    if (!tk || seen.has(id)) return 0;
+    seen.add(id);
+    return tk.dependsOn.length ? 1 + Math.max(...tk.dependsOn.map((d) => waveOf(d, new Set(seen)))) : 0;
+  };
+  const draw = () => {
+    list.replaceChildren();
+    for (const tk of plan.tasks) {
+      const card = el('div', 'ptask');
+      const top = el('div', 'ptask-top');
+      top.append(el('code', 'ptask-id', tk.id), el('span', 'tag soft', t(`caps.${tk.capability}` as MessageKey)), el('span', 'tag', SIZE_NAME[tk.size]), el('span', 'muted small', t('orch.wave', { n: waveOf(tk.id) + 1 })));
+      const r = routes.find((x) => x.capability === tk.capability);
+      if (r) {
+        const to = el('span', `chip ${r.pick.agent}`);
+        to.append(el('i', `dot ${r.pick.agent}`), el('span', '', `${t('orch.goesTo')} ${pickName(r.pick).replace(`${AGENT_NAME[r.pick.agent]} · `, '')}`));
+        to.title = r.byLead ? t('orch.byLead') : r.substitutedFrom ? t('orch.insteadOf', { who: pickName(r.substitutedFrom) }) : pickName(r.pick);
+        top.append(to);
+      }
+      const del = el('button', 'icon-btn', '✕'); del.title = t('orch.plan.remove'); del.disabled = plan.tasks.length <= 1;
+      del.onclick = () => { plan.tasks = plan.tasks.filter((x) => x !== tk); plan.tasks.forEach((x) => { x.dependsOn = x.dependsOn.filter((d) => d !== tk.id); }); draw(); };
+      top.append(del);
+      const title = el('input', 'role-name plan-title'); title.value = tk.title; title.maxLength = 120; title.title = t('orch.plan.titleTip');
+      title.oninput = () => { tk.title = title.value; };
+      card.append(top, title);
+      if (tk.dependsOn.length) card.append(el('div', 'muted small', t('orch.plan.after', { ids: tk.dependsOn.join(', ') })));
+      if (tk.files.length) card.append(el('div', 'muted small', `${t('orch.files')}: ${tk.files.join(', ')}`));
+      const det = document.createElement('details');
+      det.append(el('summary', 'small', t('orch.plan.prompt')));
+      const ta = el('textarea', 'prompt-edit'); ta.value = tk.prompt; ta.spellcheck = false;
+      ta.oninput = () => { tk.prompt = ta.value; };
+      det.append(ta); card.append(det);
+      list.append(card);
+    }
+  };
+  draw();
+  const test = el('input', 'dlg-input'); test.placeholder = t('orch.testPh'); test.value = plan.test ?? '';
+  test.oninput = () => { plan.test = test.value.trim() || null; };
+  const testRow = el('div', 'plan-test'); testRow.append(el('span', 'cap', t('orch.plan.test')), test);
+  body.append(errBox, list, testRow, el('div', 'muted small plan-reject-label', t('orch.plan.rejectLabel')), reason);
+
+  const fail = (e: unknown) => { errBox.textContent = String(e); errBox.hidden = false; errBox.scrollIntoView({ block: 'nearest' }); };
+  const finish = async (msg: string) => { closeDialog(); toast(msg); lastRowsKey = ''; await refresh(); reopenDrawer(); };
+  const approve = el('button', 'primary', t('orch.plan.approve'));
+  approve.onclick = async () => {
+    errBox.hidden = true; approve.disabled = true;
+    try { await invoke('orchestra_approve', { dir, id: it.id, plan: JSON.stringify(plan) === original ? null : plan }); await finish(t('orch.plan.approved')); }
+    catch (e) { fail(e); approve.disabled = false; }
+  };
+  const reject = el('button', '', t('orch.plan.reject'));
+  reject.onclick = async () => {
+    errBox.hidden = true;
+    try { await invoke('orchestra_reject', { dir, id: it.id, reason: reason.value.trim() || null }); await finish(t('orch.plan.rejected')); }
+    catch (e) { fail(e); }
+  };
+  const box = openDialog(t('orch.plan.title'), t('orch.plan.sub', { n: plan.tasks.length, title: it.title }), [body], [reject, approve]);
+  box.classList.add('wide');
+  void orchPreview(orchOf(it.orchestra)).then((p) => { if (p && !$('dialog').hidden) { routes = p.routes; draw(); } });
+}
+
+/** The row's "Plan ready — review" button: opens the approval view. */
+async function openPlanFor(it: Item) {
+  try {
+    const st = await invoke<OrchState | null>('orchestra_state', { dir, id: it.id });
+    if (st?.plan) showPlan(it, st); else toast(t('orch.noState'));
+  } catch (e) { toast(String(e)); }
+}
+
+/** A report line for a finished orchestrator job. */
+interface OrchSummary { tasks: number; done: number; failed: number; merged: number; waves: number; repair_rounds: number; branch: string | null; tests_ok: boolean | null; review_ok: boolean | null; agents: Agent[] }
+function orchReport(o: OrchSummary): HTMLElement {
+  const row = el('div', 'agent-sum orch');
+  const head = el('div', 'agent-sum-head'); head.append(el('i', 'dot orch'), el('strong', '', t('orch.name')));
+  const ul = el('ul', 'agent-sum-list');
+  const parts = [t('orch.report.tasks', { done: o.done, tasks: o.tasks, waves: o.waves, merged: o.merged })];
+  if (o.failed) parts.push(tp('orch.report.failed', o.failed));
+  if (o.repair_rounds) parts.push(t('orch.repairs', { n: o.repair_rounds }));
+  if (o.tests_ok !== null) parts.push(t('orch.report.tests', { result: t(o.tests_ok ? 'orch.pass' : 'orch.fail') }));
+  if (o.review_ok !== null) parts.push(t('orch.report.review', { result: o.review_ok ? t('orch.review.ok') : t('orch.review.failed') }));
+  for (const p of parts) ul.append(el('li', '', p));
+  row.append(head, ul);
+  if (o.branch) { const b = el('div', 'branch-line'); b.append(el('code', '', o.branch), copyButton(o.branch)); row.append(b); }
+  return row;
 }
 
 // ---------------------------------------------------------------- dictation, composer
@@ -1682,11 +2098,11 @@ function dictateButton(target: HTMLTextAreaElement | HTMLInputElement) {
   return b;
 }
 
-interface Draft { title: string; prompt: string; agent: Agent; model: string | null; effort: string | null; cwd: string | null; roles: Role[]; attachments: string[]; team: boolean; chosen: boolean }
+interface Draft { title: string; prompt: string; agent: Agent; model: string | null; effort: string | null; cwd: string | null; roles: Role[]; attachments: string[]; team: boolean; chosen: boolean; orch: boolean; orchestra: OrchConfig }
 /** `chosen`: the user picked Codex, Claude or a team; nothing is picked for them. */
-function emptyDraft(): Draft { return { title: '', prompt: '', agent: 'claude', model: null, effort: null, cwd: null, roles: [], attachments: [], team: false, chosen: false }; }
+function emptyDraft(): Draft { return { title: '', prompt: '', agent: 'claude', model: null, effort: null, cwd: null, roles: [], attachments: [], team: false, chosen: false, orch: false, orchestra: newOrch() }; }
 let draft: Draft = (() => {
-  try { const d = { ...emptyDraft(), ...JSON.parse(localStorage.getItem('dawnrun.draft') ?? '{}') } as Draft; if (d.roles.length) d.team = true; if (d.team) d.chosen = true; return d; } catch { return emptyDraft(); }
+  try { const d = { ...emptyDraft(), ...JSON.parse(localStorage.getItem('dawnrun.draft') ?? '{}') } as Draft; if (d.roles.length) d.team = true; if (d.orch) { d.team = false; d.chosen = true; } if (d.team) d.chosen = true; d.orchestra = orchOf(d.orchestra); return d; } catch { return emptyDraft(); }
 })();
 let composerOpen = false;
 function keepDraft() { try { localStorage.setItem('dawnrun.draft', JSON.stringify(draft)); } catch { /* private mode */ } }
@@ -1809,24 +2225,27 @@ function openComposer() {
 
   // agent: Codex or Claude alone (model, effort here), or a team (lead and roles in EKİP)
   const list = models?.[draft.agent] ?? [];
-  body.append(optionRow(t('agent.cap'), draft.team ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
+  body.append(optionRow(t('agent.cap'), draft.orch ? t('agent.hintOrch') : draft.team ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
-      o.append(agentOpt(a, draft.chosen && !draft.team && draft.agent === a, () => {
-        if (draft.chosen && !draft.team && draft.agent === a) return;
+      o.append(agentOpt(a, draft.chosen && !draft.team && !draft.orch && draft.agent === a, () => {
+        if (draft.chosen && !draft.team && !draft.orch && draft.agent === a) return;
         if (draft.agent !== a) { draft.model = null; draft.effort = null; }
-        draft.agent = a; draft.team = false; draft.chosen = true; keepDraft(); openComposer();
+        draft.agent = a; draft.team = false; draft.orch = false; draft.chosen = true; keepDraft(); openComposer();
       }));
     }
-    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; draft.chosen = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
+    o.append(orchOpt(draft.orch, () => { if (!draft.orch) { draft.orch = true; draft.team = false; draft.chosen = true; keepDraft(); openComposer(); } }));
+    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; draft.orch = false; draft.chosen = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
     team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
     o.append(team);
-    if (draft.team || !draft.chosen) return;
+    if (draft.team || draft.orch || !draft.chosen) return;
     const model = modelSelect(draft.agent, draft.model, (m) => {
       draft.model = m; const info = list.find((x) => x.id === m); if (draft.effort && !info?.efforts.includes(draft.effort)) draft.effort = null; keepDraft(); openComposer();
     });
     const effort = effortSelect(modelEfforts(draft.agent, draft.model), draft.effort, (e) => { draft.effort = e; keepDraft(); }, draft.agent);
     o.append(model, effort);
   }));
+
+  if (draft.orch) body.append(orchEditor(draft.orchestra, true, keepDraft));
 
   // team (same editor as a job's panel, kept in the draft)
   if (draft.team) {
@@ -1869,7 +2288,9 @@ function openComposer() {
     if (snap?.demo) { toast(t('demo.noCreate')); return; }
     add.disabled = true;
     try {
-      const job = { title: draft.title, prompt: draft.prompt, agent: draft.agent, model: draft.model, effort: draft.effort, cwd: draft.cwd, team: draft.team && draft.roles.length ? { roles: draft.roles } : null };
+      const job = draft.orch
+        ? { title: draft.title, prompt: draft.prompt, agent: 'orchestrator', model: null, effort: null, cwd: draft.cwd, team: null, orchestra: draft.orchestra }
+        : { title: draft.title, prompt: draft.prompt, agent: draft.agent, model: draft.model, effort: draft.effort, cwd: draft.cwd, team: draft.team && draft.roles.length ? { roles: draft.roles } : null };
       await invoke<string>('create_job', { dir, job, attachments: draft.attachments });
     } catch (e) { toast(String(e)); add.disabled = false; return; }
     markGuide('jobCreated');
@@ -1886,6 +2307,12 @@ function openComposer() {
   if (!keepScroll) ta.focus();
 }
 
+/** The "Orchestrator" choice: neutral colours, a ring of the three agent colours as its dot. */
+function orchOpt(selected: boolean, onPick: () => void) {
+  const b = opt(t('orch.name'), selected, null, onPick, t('orch.tip'));
+  b.classList.add('orch-opt'); b.prepend(el('i', 'dot orch'));
+  return b;
+}
 function optionRow(label: string, hint: string | null, build: (host: HTMLElement) => void) {
   const sec = el('section', 'pick');
   const h = el('div', 'pick-head'); h.append(el('span', 'cap', label));
@@ -1942,17 +2369,25 @@ function openDrawer(it: Item) {
   if (!finished && it.state === 'waiting') body.append(snapshotSection(it));
 
   // agent: Codex or Claude alone, or a team (its lead is chosen inside EKİP)
-  const inTeam = !!it.team?.roles.length || teamMode.has(it.id);
-  body.append(optionRow(t('agent.cap'), inTeam ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
+  const inOrch = isOrch(it);
+  const inTeam = !inOrch && (!!it.team?.roles.length || teamMode.has(it.id));
+  if (inOrch) body.prepend(orchRunSection(it));
+  body.append(optionRow(t('agent.cap'), inOrch ? t('agent.hintOrch') : inTeam ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
-      o.append(agentOpt(a, !inTeam && agent === a, () => {
-        if (!editable || (!inTeam && agent === a)) return;
+      o.append(agentOpt(a, !inTeam && !inOrch && agent === a, () => {
+        if (!editable || (!inTeam && !inOrch && agent === a)) return;
+        if (inOrch) { void savePatch(it, { agent: a, model: null, effort: null, team: null, orchestra: null }); return; }
         teamMode.delete(it.id);
         if (it.team?.roles.length) teamStash.set(it.id, it.team.roles.map((r) => ({ ...r })));   // back if "Ekip" is picked again
         const same = agent === a;   // models differ per agent
         void savePatch(it, { agent: a, model: same ? it.model : null, effort: same ? it.effort : null, team: null });
       }));
     }
+    o.append(orchOpt(inOrch, () => {
+      if (!editable || inOrch) return;
+      teamMode.delete(it.id);
+      void savePatch(it, { agent: 'orchestrator', model: null, effort: null, team: null, orchestra: newOrch() });
+    }));
     const team = opt(t('agent.team'), inTeam, null, () => {
       if (!editable || inTeam) return;
       teamMode.add(it.id);
@@ -1963,7 +2398,10 @@ function openDrawer(it: Item) {
     o.append(team);
   }));
 
-  if (!inTeam) {
+  if (inOrch) {
+    const cfg = orchOf(it.orchestra);
+    body.append(orchEditor(cfg, editable, () => void savePatch(it, { orchestra: cfg })));
+  } else if (!inTeam) {
     // model
     const list = models?.[agent] ?? [];
     const current = list.find((m) => m.id === it.model) ?? null;
@@ -2708,6 +3146,9 @@ function render(s: Snapshot) {
   if (s.demo) s.items = s.items.map(applyDemoPatch);
   // A job that just finished opens its panel with the run summary (unless something else is open).
   const before = new Map((snap?.items ?? []).map((i) => [i.id, i.state]));
+  // an orchestrator job whose plan just became ready says so
+  const phases = new Map((snap?.items ?? []).map((i) => [i.id, i.phase]));
+  if (snap) for (const i of s.items) if (i.phase === 'awaitingApproval' && phases.get(i.id) !== 'awaitingApproval') toast(t('orch.planReadyToast', { title: i.title }));
   const finished = s.items.find((i) => before.get(i.id) === 'running' && (i.state === 'done' || i.state === 'failed'));
   snap = s;
   if (s.items.some((i) => i.state === 'done' && before.get(i.id) === 'running')) markGuide('finished');
@@ -2941,6 +3382,24 @@ async function main() {
   if (demoOpen?.dialog === 'team') window.setTimeout(() => document.querySelector('.drawer .team .lead-row')?.scrollIntoView({ block: 'start' }), 1500);
   else if (demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') window.setTimeout(() => document.querySelector('.drawer .suggest-btn')?.scrollIntoView({ block: 'start' }), 2500);
   else if (demoOpen?.dialog === 'new') { await loadModels(); openComposer(); }
+  else if (demoOpen?.dialog === 'orchestra') {
+    // the new-job panel with the orchestrator and a mixed pool (screenshots only)
+    await loadModels();
+    draft = { ...emptyDraft(), orch: true, chosen: true, title: t('demo.orch.title'), prompt: t('demo.orch.prompt'), orchestra: {
+      lead: { agent: 'claude', model: 'opus', effort: 'high' },
+      workers: [
+        { agent: 'codex', model: 'gpt-6.2-sol', effort: null, count: 1, capability: 'frontend' },
+        { agent: 'codex', model: 'gpt-6.2-terra', effort: null, count: 3, capability: null },
+        { agent: 'antigravity', model: 'gemini-4-hydrogen', effort: null, count: 2, capability: 'testing' },
+      ],
+      approvePlan: true, isolation: 'auto', test: 'npm test',
+    } };
+    openComposer();
+  }
+  else if (demoOpen?.dialog === 'plan') {
+    const it = snap?.items.find((i) => i.phase === 'awaitingApproval');
+    if (it) { await loadModels(); await openPlanFor(it); }
+  }
   else if (demoOpen?.dialog === 'snapshots') window.setTimeout(() => document.querySelector('.drawer .snaps')?.scrollIntoView({ block: 'start' }), 1500);
   else if (demoOpen?.dialog?.startsWith('settings')) { await loadModels(); const parts = demoOpen.dialog.split(':'); settingsTab = parts[1] ?? 'general'; openLangDemo = parts[2] === 'open'; showSettings(); }
   else if (demoOpen?.dialog === 'start') showStart(null);
@@ -2958,5 +3417,6 @@ async function main() {
   void quotaTick();
   window.setInterval(() => void quotaTick(), 60 * 1000);
   window.setInterval(refresh, 4000);
+  window.setInterval(pollOrchestra, 2500);   // an open orchestrator job panel follows its waves
 }
 void main();
