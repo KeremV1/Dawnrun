@@ -197,6 +197,17 @@ impl Default for DictationSettings {
     }
 }
 
+/// First-run guide progress: the welcome screen and the three basic steps. All false for a new user; the window
+/// marks them all done for someone who already has jobs.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Guide {
+    pub welcome_seen: bool,
+    pub job_created: bool,
+    pub started: bool,
+    pub finished: bool,
+}
+
 /// The whole settings file (`.data/settings.json`). Every key is optional; missing = today's behaviour.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -210,6 +221,8 @@ pub struct Settings {
     pub dictation: DictationSettings,
     /// Preferred agent, model and effort per kind of work; see [`crate::capabilities`].
     pub capabilities: crate::capabilities::Profiles,
+    /// Welcome screen and first-run guide progress.
+    pub guide: Guide,
 }
 
 impl Default for Settings {
@@ -223,6 +236,7 @@ impl Default for Settings {
             planner: PlannerSettings::default(),
             dictation: DictationSettings::default(),
             capabilities: crate::capabilities::Profiles::default(),
+            guide: Guide::default(),
         }
     }
 }
@@ -579,5 +593,21 @@ mod tests {
         assert_eq!(Settings::load(&qp).dictation.model, "small");
         std::fs::write(&qp.settings, r#"{"dictation": {"model": "enormous"}}"#).unwrap();
         assert_eq!(Settings::load(&qp).dictation.model, "base");
+    }
+
+    #[test]
+    fn guide_progress_is_saved_and_defaults_to_new_user() {
+        let t = tempfile::tempdir().unwrap();
+        let qp = QueuePaths::new(t.path().join("q"));
+        qp.init().unwrap();
+        assert_eq!(Settings::load(&qp).guide, Guide::default());
+        let mut s = Settings::load(&qp);
+        s.guide.welcome_seen = true;
+        s.guide.job_created = true;
+        Settings::save(&qp, &s).unwrap();
+        let g = Settings::load(&qp).guide;
+        assert!(g.welcome_seen && g.job_created && !g.started && !g.finished);
+        let raw = std::fs::read_to_string(&qp.settings).unwrap();
+        assert!(raw.contains("welcomeSeen") && raw.contains("jobCreated"));
     }
 }

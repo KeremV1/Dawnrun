@@ -197,7 +197,7 @@ interface AgentStatus {
 }
 type AgentStatuses = Record<Agent, AgentStatus>;
 type AgentState = 'off' | 'missing' | 'signedOut' | 'noPlan' | 'found' | 'ready' | 'checking';
-// Antigravity has no install page here yet (installing comes in a later version)
+// the manual install pages (Antigravity has none); the Install button runs the official installer instead
 const INSTALL_URL: Partial<Record<Agent, string>> = { codex: 'https://github.com/openai/codex', claude: 'https://github.com/anthropics/claude-code' };
 const PLANS_URL = 'https://claude.com/pricing';
 const SIGN_IN: Record<Agent, string> = { codex: 'codex login', claude: 'claude', antigravity: 'agy' };
@@ -298,8 +298,9 @@ function windowLabel(mins: number | null | undefined, fallback: MessageKey): str
   const h = Math.round(mins / 60);
   return h === 5 ? t('quota.fiveHour') : t('quota.hours', { n: h });
 }
-async function checkAgents(recheck: boolean): Promise<void> {
+async function checkAgents(recheck: boolean, clearRuns = false): Promise<void> {
   if (!dir || agentChecking) return;
+  if (clearRuns) for (const [k, r] of actionRuns) if (r.phase === 'done') actionRuns.delete(k);
   agentChecking = true; redrawAgentStatus();
   try { agentStatus = await invoke<AgentStatuses>('agent_status', { dir, recheck }); agentCheckedAt = Date.now(); }
   catch (e) { toast(String(e)); }
@@ -307,15 +308,18 @@ async function checkAgents(recheck: boolean): Promise<void> {
   redrawAgentStatus();
   // the "Connect an agent" dialog closes itself once something is found
   if (setupBox && $('dialog').contains(setupBox) && AGENTS.some((a) => agentStatus?.[a].installed)) closeDialog();
+  void loadUpdatePlans();
 }
 function redrawAgentStatus() {
   if (snap) render(snap);
   redrawAgentTab?.();
+  redrawCards?.();
+  redrawActions();
 }
 function checkAgainButton(cls = 'link-btn') {
   const b = el('button', cls, agentChecking ? t('agent.checking') : t('agent.checkAgain'));
   b.disabled = agentChecking;
-  b.onclick = () => void checkAgents(true);
+  b.onclick = () => void checkAgents(true, true);
   return b;
 }
 function installLink(a: Agent): HTMLElement | null {
@@ -378,29 +382,296 @@ function sourceLabel(s: AgentStatus): string {
   }
 }
 const SETUP_SEEN = 'dawnrun.agentSetupSeen';
+
+// ---------------------------------------------------------------- install / update / sign in
+type ActionKind = 'install' | 'update' | 'signIn';
+interface ActionPlan { available: boolean; reason: string | null; reasonText: string | null; description: string; command: string; visibleTerminal: boolean; admin: boolean; missing: string[] }
+interface ActionRun { action: ActionKind; id: number | null; lines: string[]; phase: 'running' | 'done'; ok: boolean; reason: string; code: number | null; message: string; logOpen: boolean }
+interface ActionDone { id: number; ok: boolean; code: number | null; reason: string; message: string }
+interface ActionHost { host: HTMLElement; agent: Agent; withUpdate: boolean; enabled: boolean }
+const actionRuns = new Map<Agent, ActionRun>();
+const earlyActionEvents = new Map<number, { lines: string[]; done: ActionDone | null }>();   // events that beat the run id
+const updatePlans = new Map<Agent, ActionPlan>();
+const actionHosts = new Set<ActionHost>();
+let redrawCards: (() => void) | null = null;   // set while the welcome or setup dialog is open
+
+/** The localized line for a reason key of the install module (`missing:npm`, `exit` …). */
+function reasonLine(reason: string, a: Agent, code: number | null, fallback?: string | null): string {
+  const [key, ...rest] = reason.split(':');
+  switch (key) {
+    case 'notInstalled': return t('action.reason.notInstalled', { agent: AGENT_NAME[a] });
+    case 'appManaged': return t('action.reason.appManaged');
+    case 'editorManaged': return t('action.reason.editorManaged');
+    case 'missing': return t('action.reason.missing', { prog: rest.join(':') });
+    case 'noTerminal': return t('action.reason.noTerminal');
+    case 'spawn': return t('action.reason.spawn');
+    case 'exit': return t('action.reason.exit', { code: code ?? '?' });
+    default: return fallback || t('action.reason.unknown');
+  }
+}
+async function loadUpdatePlans() {
+  if (!agentStatus) return;
+  const status = agentStatus;
+  await Promise.all(AGENTS.map(async (a) => {
+    if (!status[a].installed) { updatePlans.delete(a); return; }
+    try { updatePlans.set(a, await invoke<ActionPlan>('agent_action_plan', { dir, agent: a, action: 'update' })); } catch { updatePlans.delete(a); }
+  }));
+  redrawActions();
+}
+
+/** The area of an agent card with its Install / Sign in / Update buttons, or the progress of a running action. */
+function agentActions(a: Agent, withUpdate: boolean, enabled = isOn(a)): HTMLElement {
+  const rec: ActionHost = { host: el('div', 'agent-actions'), agent: a, withUpdate, enabled };
+  actionHosts.add(rec);
+  fillActions(rec);
+  return rec.host;
+}
+function redrawActions() {
+  for (const r of [...actionHosts]) {
+    if (!r.host.isConnected) { actionHosts.delete(r); continue; }
+    fillActions(r);
+  }
+}
+function logParts(run: ActionRun): Node[] {
+  if (run.phase === 'done' && !run.lines.length) return [];
+  const tog = el('button', 'link-btn', run.logOpen ? t('action.hideLog') : t('action.showLog'));
+  tog.onclick = () => { run.logOpen = !run.logOpen; redrawActions(); };
+  const out: Node[] = [tog];
+  if (run.logOpen) {
+    const pre = el('pre', 'act-log', run.lines.length ? run.lines.join('\n') : t('action.noOutput'));
+    out.push(pre);
+    requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+  }
+  return out;
+}
+function fillActions({ host, agent: a, withUpdate, enabled }: ActionHost) {
+  host.replaceChildren();
+  const name = AGENT_NAME[a];
+  const run = actionRuns.get(a);
+  if (run?.phase === 'running') {
+    const label = el('div', 'act-label'); label.append(el('i', 'spin'), el('span', '', t(`action.running.${run.action}` as MessageKey, { agent: name })));
+    const bar = el('div', 'bar indet'); bar.append(el('i'));
+    host.append(label, bar);
+    const last = run.lines[run.lines.length - 1];
+    if (last) { const l = el('div', 'act-last ellipsis', last); l.title = last; host.append(l); }
+    host.append(...logParts(run));
+    return;
+  }
+  if (run?.phase === 'done') {
+    if (run.reason === 'terminal') {
+      host.append(el('div', 'act-note', t('action.terminalOpened', { agent: name })), checkAgainButton('btn-sm'));
+      return;
+    }
+    const why = reasonLine(run.reason, a, run.code, run.message);
+    const err = el('div', 'act-error'); err.append(el('strong', '', t(`action.failed.${run.action}` as MessageKey)), `: ${why}`);
+    host.append(err);
+    if (run.message && run.message !== why) { const m = el('div', 'act-last ellipsis', run.message); m.title = run.message; host.append(m); }
+    const dismiss = el('button', 'link-btn', t('action.dismiss')); dismiss.onclick = () => { actionRuns.delete(a); redrawActions(); };
+    host.append(...logParts(run), dismiss);
+  }
+  const st = agentState(a, enabled);
+  if (st === 'off' || st === 'checking') return;
+  const row = el('div', 'act-btns');
+  const button = (action: ActionKind, primary: boolean) => {
+    const b = el('button', `btn-sm${primary ? ' primary' : ''}`, t(`action.${action}` as MessageKey));
+    b.onclick = () => void startAgentAction(a, action);
+    return b;
+  };
+  if (st === 'missing') row.append(button('install', true));
+  else {
+    if (st === 'signedOut') row.append(button('signIn', true));
+    if (withUpdate) {
+      const plan = updatePlans.get(a);
+      if (plan && !plan.available) row.append(el('span', 'muted small', reasonLine(plan.reason ?? '', a, null, plan.reasonText)));
+      else row.append(button('update', false));
+    }
+  }
+  if (row.childElementCount) host.append(row);
+}
+
+// a second themed layer above the dialog, so Settings or the welcome screen stay open under the confirmation
+function closeConfirm() { $('confirm').hidden = true; }
+function openConfirm(title: string, sub: string, body: Node[], actions: HTMLButtonElement[]) {
+  const dlg = $('confirm'); dlg.replaceChildren();
+  const box = el('div', 'box');
+  box.append(el('h3', '', title), el('div', 'sub', sub), ...body);
+  const act = el('div', 'actions');
+  const cancel = el('button', '', t('common.cancel')); cancel.onclick = closeConfirm;
+  act.append(cancel, ...actions); box.append(act);
+  dlg.append(box); dlg.hidden = false;
+  dlg.onclick = (e) => { if (e.target === dlg) closeConfirm(); };
+  return box;
+}
+async function startAgentAction(a: Agent, action: ActionKind) {
+  if (actionRuns.get(a)?.phase === 'running') return;
+  let plan: ActionPlan;
+  try { plan = await invoke<ActionPlan>('agent_action_plan', { dir, agent: a, action }); }
+  catch (e) { toast(String(e)); return; }
+  if (!plan.available) { toast(reasonLine(plan.reason ?? '', a, null, plan.reasonText)); return; }
+  const name = AGENT_NAME[a];
+  const body: Node[] = [el('p', 'confirm-desc', t(`action.desc.${action}` as MessageKey, { agent: name })), el('div', 'confirm-label', t('action.command')), el('pre', 'confirm-cmd', plan.command)];
+  const notes = [plan.visibleTerminal ? t('action.note.terminal') : t('action.note.quiet'), plan.admin ? t('action.note.admin') : ''].filter(Boolean);
+  for (const n of notes) body.push(el('div', 'act-note', n));
+  if (plan.missing.length) body.push(el('div', 'act-note warn', t('action.note.missing', { list: plan.missing.join(', ') })));
+  const go = el('button', 'primary', t(`action.${action}` as MessageKey));
+  go.disabled = plan.missing.length > 0;
+  go.onclick = () => { closeConfirm(); void runAgentAction(a, action); };
+  openConfirm(t(`action.title.${action}` as MessageKey, { agent: name }), t('action.sub'), body, [go]);
+}
+async function runAgentAction(a: Agent, action: ActionKind) {
+  const run: ActionRun = { action, id: null, lines: [], phase: 'running', ok: false, reason: '', code: null, message: '', logOpen: false };
+  actionRuns.set(a, run); redrawActions();
+  try {
+    const id = await invoke<number>('agent_action', { dir, agent: a, action });
+    run.id = id;
+    const early = earlyActionEvents.get(id);
+    if (early) { earlyActionEvents.delete(id); run.lines.push(...early.lines); if (early.done) finishRun(a, run, early.done); else redrawActions(); }
+  } catch (e) {
+    if (snap?.demo) { simulateRun(a, run); return; }
+    actionRuns.delete(a); redrawActions(); toast(String(e));
+  }
+}
+/** Demo mode runs nothing: a few made-up output lines, then the end. */
+function simulateRun(a: Agent, run: ActionRun) {
+  const lines = ['Downloading the installer', 'Unpacking files', 'Linking the program'];
+  lines.forEach((l, i) => window.setTimeout(() => { run.lines.push(l); redrawActions(); }, 900 * (i + 1)));
+  window.setTimeout(() => {
+    finishRun(a, run, { id: -1, ok: true, code: 0, reason: run.action === 'signIn' ? 'terminal' : '', message: '' });
+    toast(t('action.demo'));
+  }, 900 * (lines.length + 1));
+}
+function runByActionId(id: number): [Agent, ActionRun] | null {
+  for (const [a, r] of actionRuns) if (r.id === id) return [a, r];
+  return null;
+}
+function onActionProgress(e: { id: number; line: string }) {
+  const found = runByActionId(e.id);
+  if (!found) { const b = earlyActionEvents.get(e.id) ?? { lines: [], done: null }; b.lines.push(e.line); earlyActionEvents.set(e.id, b); return; }
+  const lines = found[1].lines;
+  lines.push(e.line); if (lines.length > 400) lines.shift();
+  redrawActions();
+}
+function onActionDone(e: ActionDone) {
+  const found = runByActionId(e.id);
+  if (!found) { const b = earlyActionEvents.get(e.id) ?? { lines: [], done: null }; b.done = e; earlyActionEvents.set(e.id, b); return; }
+  finishRun(found[0], found[1], e);
+}
+function finishRun(a: Agent, run: ActionRun, e: ActionDone) {
+  run.phase = 'done'; run.ok = e.ok; run.reason = e.reason; run.code = e.code; run.message = e.message;
+  if (e.reason === 'terminal') { redrawActions(); return; }   // sign-in runs in its own window: the user presses "Check again"
+  if (e.ok) {
+    actionRuns.delete(a);
+    if (run.action !== 'signIn') toast(t(run.action === 'update' ? 'action.done.update' : 'action.done.install', { agent: AGENT_NAME[a] }));
+    redrawActions();
+    void checkAgents(true);
+    return;
+  }
+  toast(`${t(`action.failed.${run.action}` as MessageKey)}: ${reasonLine(e.reason, a, e.code, e.message)}`);
+  redrawActions();
+}
+
+// ---------------------------------------------------------------- connect agents: setup dialog, welcome screen
+function setupCard(a: Agent): HTMLElement {
+  const c = el('div', `agent-card ${a}`);
+  const head = el('div', 'setup-head'); head.append(el('i', `dot ${a}`), el('strong', '', AGENT_NAME[a]), statusChip(a), el('span', 'grow'));
+  const il = agentState(a) === 'missing' ? installLink(a) : null;
+  if (il) head.append(il);
+  c.append(head, agentActions(a, false));
+  return c;
+}
 /** First run with no agent found: one themed dialog that says how to get one. Shown once. */
 function maybeShowSetup() {
   if (snap?.demo || !agentStatus || !AGENTS.every(isMissing)) return;
   try { if (localStorage.getItem(SETUP_SEEN)) return; } catch { /* private mode */ }
   if (!$('dialog').hidden) return;
   const dismiss = () => { try { localStorage.setItem(SETUP_SEEN, '1'); } catch { /* private mode */ } closeDialog(); };
-  const cards = AGENTS.map((a) => {
-    const c = el('div', `agent-card ${a}`);
-    const head = el('div', 'setup-head'); head.append(el('i', `dot ${a}`), el('strong', 'grow', AGENT_NAME[a]), installLink(a) ?? el('span'));
-    c.append(head, el('div', 'muted small', t('agent.setup.afterInstall')), signInCommand(a));
-    return c;
-  });
+  const cards = el('div', 'setup-cards');
+  const draw = () => cards.replaceChildren(...AGENTS.map(setupCard));
+  draw(); redrawCards = draw;
   const again = el('button', 'primary', t('agent.checkAgain'));
   again.onclick = async () => {
     again.disabled = true; again.textContent = t('agent.checking');
-    await checkAgents(true);
+    await checkAgents(true, true);
     if (setupBox && $('dialog').contains(setupBox)) { again.disabled = false; again.textContent = t('agent.checkAgain'); toast(t('agent.setup.stillNone')); }
   };
-  const box = openDialog(t('agent.setup.title'), t('agent.setup.sub'), [...cards, el('p', 'muted small', t('agent.setup.note'))], [again]);
+  const box = openDialog(t('agent.setup.title'), t('agent.setup.sub'), [cards, el('p', 'muted small', t('agent.setup.note'))], [again]);
   setupBox = box;
   const later = box.querySelector<HTMLButtonElement>('.actions button');
   if (later) { later.textContent = t('agent.setup.later'); later.onclick = dismiss; }
-  onDialogClose = () => { setupBox = null; };
+  onDialogClose = () => { setupBox = null; redrawCards = null; };
+}
+/** The welcome screen: what Dawnrun does, the three agents with their buttons, "Get started". Once per new user. */
+function maybeShowWelcome(force = false): boolean {
+  if (!force && (snap?.demo || settings.guide.welcomeSeen)) return false;
+  if (!$('dialog').hidden) return false;
+  const lines = el('ul', 'welcome-list');
+  (['welcome.line1', 'welcome.line2', 'welcome.line3'] as MessageKey[]).forEach((k, i) => {
+    const li = el('li'); li.append(el('span', 'n', String(i + 1)), el('span', '', t(k))); lines.append(li);
+  });
+  const cards = el('div', 'setup-cards');
+  const draw = () => cards.replaceChildren(...AGENTS.map(setupCard));
+  draw(); redrawCards = draw;
+  const go = el('button', 'primary', t('welcome.go'));
+  go.onclick = closeDialog;
+  const box = openDialog(t('welcome.title'), t('welcome.sub'), [lines, el('h4', 'set-group', t('welcome.agents')), cards, el('p', 'muted small welcome-note', t('welcome.note'))], [go]);
+  box.classList.add('welcome');
+  const skip = box.querySelector<HTMLButtonElement>('.actions button');
+  if (skip) skip.textContent = t('welcome.skip');
+  onDialogClose = () => { redrawCards = null; markWelcomeSeen(); };
+  return true;
+}
+
+// ---------------------------------------------------------------- first-run guide
+const guideActive = () => !(settings.guide.jobCreated && settings.guide.started && settings.guide.finished);
+async function persistGuide() {
+  if (snap?.demo || !dir) return;
+  try { await invoke('save_settings', { dir, settings }); } catch { /* the guide just shows once more */ }
+}
+function markWelcomeSeen() {
+  if (settings.guide.welcomeSeen) return;
+  settings.guide.welcomeSeen = true; void persistGuide();
+}
+/** A basic step is done: jobCreated | started | finished. */
+function markGuide(step: 'jobCreated' | 'started' | 'finished') {
+  if (settings.guide[step]) return;
+  settings.guide[step] = true; void persistGuide();
+  lastRowsKey = ''; if (snap) renderRows(snap.items);
+}
+/** Someone who already has jobs or events (or saw the old setup dialog) is no new user: the guide counts as done. */
+function initGuide(demoDialog: string | null) {
+  if (snap?.demo) {
+    const done = { welcomeSeen: true, jobCreated: true, started: true, finished: true };
+    if (demoDialog === 'welcome') settings.guide = { ...done, welcomeSeen: false };
+    else if (demoDialog !== 'guide') settings.guide = done;
+    return;
+  }
+  if (settings.guide.welcomeSeen) return;
+  let seenSetup = false;
+  try { seenSetup = !!localStorage.getItem(SETUP_SEEN); } catch { /* private mode */ }
+  if (seenSetup || (snap && (snap.items.length > 0 || snap.events.length > 0))) {
+    settings.guide = { welcomeSeen: true, jobCreated: true, started: true, finished: true };
+    void persistGuide();
+  }
+}
+function guideCard(): HTMLElement {
+  const g = settings.guide;
+  const card = el('div', 'guide-card');
+  card.append(el('strong', '', t('guide.title')));
+  const steps = el('div', 'guide-steps');
+  const list: [boolean, MessageKey][] = [[g.jobCreated, 'guide.step.job'], [g.started, 'guide.step.start'], [g.finished, 'guide.step.finish']];
+  for (const [ok, key] of list) {
+    const s = el('span', `guide-step${ok ? ' done' : ''}`);
+    s.append(el('i', 'guide-tick', ok ? '✓' : ''), t(key)); steps.append(s);
+  }
+  const hide = el('button', 'link-btn', t('guide.hide'));
+  hide.onclick = () => { settings.guide = { ...g, welcomeSeen: true, jobCreated: true, started: true, finished: true }; void persistGuide(); lastRowsKey = ''; if (snap) renderRows(snap.items); };
+  card.append(steps, hide);
+  return card;
+}
+function emptyHints(): HTMLElement {
+  const box = el('div', 'empty');
+  box.append(el('strong', '', t('rows.empty.title')), el('br'), t('rows.empty.hint'), el('br'), t('rows.empty.hint2'));
+  return box;
 }
 
 // ---------------------------------------------------------------- rows
@@ -459,13 +730,15 @@ function progressBar(it: Item) {
   bar.append(f); return bar;
 }
 function renderRows(items: Item[]) {
-  const key = JSON.stringify([models ? 1 : 0, items.map((i) => [i.id, i.state, i.agent, i.model, i.effort, i.activity, i.runs, i.title, i.attachments.length, i.team?.roles.length ?? 0, i.tasks?.started ?? 0, i.tasks?.done ?? 0, i.tasks?.failed ?? 0, i.handed_from ?? ''])]);
+  const key = JSON.stringify([models ? 1 : 0, settings.guide, items.map((i) => [i.id, i.state, i.agent, i.model, i.effort, i.activity, i.runs, i.title, i.attachments.length, i.team?.roles.length ?? 0, i.tasks?.started ?? 0, i.tasks?.done ?? 0, i.tasks?.failed ?? 0, i.handed_from ?? ''])]);
   if (key === lastRowsKey || dragging) return;
   lastRowsKey = key;
   const host = $('rows');
   host.replaceChildren();
-  // An empty queue shows nothing; the first-run guide (0.7) will bring back the rows.empty.* hints for new users.
-  if (!items.length) return;
+  // The first-run guide: steps on top and, for an empty queue, the hints; both go once the basic steps are done.
+  const guide = guideActive();
+  if (guide) host.append(guideCard());
+  if (!items.length) { if (guide) host.append(emptyHints()); return; }
   items.forEach((it, i) => {
     const row = el('div', `row row-grid${it.state === 'running' ? ' current' : ''}${it.state === 'waiting' ? '' : ' locked'}`);
     row.dataset.id = it.id;
@@ -1599,6 +1872,7 @@ function openComposer() {
       const job = { title: draft.title, prompt: draft.prompt, agent: draft.agent, model: draft.model, effort: draft.effort, cwd: draft.cwd, team: draft.team && draft.roles.length ? { roles: draft.roles } : null };
       await invoke<string>('create_job', { dir, job, attachments: draft.attachments });
     } catch (e) { toast(String(e)); add.disabled = false; return; }
+    markGuide('jobCreated');
     const name = draft.title.trim() || t('composer.title');
     draft = emptyDraft(); keepDraft(); closeDrawer();
     toast(t('composer.added', { name })); lastRowsKey = ''; await refresh();
@@ -1817,6 +2091,7 @@ async function startQueue(parallel: number, agent: Agent | null, ids: string[]) 
   closeDialog();
   try {
     await invoke('start_queue', { dir, parallel, agent, ids });
+    markGuide('started');
     toast(t('queue.started'));
     window.setTimeout(refresh, 1500);
   } catch (e) { toast(String(e)); }
@@ -1903,7 +2178,15 @@ interface Settings {
   agents: Record<Agent, AgentSettings>;
   team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
   planner: { switchBelowLeft: number };
+  capabilities: Partial<Record<CapKey, CapPick[]>>;
+  guide: { welcomeSeen: boolean; jobCreated: boolean; started: boolean; finished: boolean };
 }
+type CapKey = 'lead' | 'architecture' | 'frontend' | 'backend' | 'testing' | 'review' | 'images' | 'audioVideo' | 'research' | 'docs';
+const CAP_KEYS: CapKey[] = ['lead', 'architecture', 'frontend', 'backend', 'testing', 'review', 'images', 'audioVideo', 'research', 'docs'];
+/** One choice of a capability: model null = the agent's default, effort null = the default effort. A model may be a family word ("sonnet"). */
+interface CapPick { agent: Agent; model?: string | null; effort?: string | null }
+/** The built-in lists, from the backend ("Back to default"). */
+let capDefaults: Partial<Record<CapKey, CapPick[]>> = {};
 const agentDefaults = (enabled: boolean): AgentSettings => ({ enabled, path: '', minLeft5h: 10, stopLeftWeekly: 5, whenLow: 'wait', handoverWhenLeft: 50, fallbackOrder: [] });
 function defaultSettings(): Settings {
   return {
@@ -1913,6 +2196,8 @@ function defaultSettings(): Settings {
     agents: { codex: agentDefaults(true), claude: agentDefaults(true), antigravity: agentDefaults(true) },
     team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
     planner: { switchBelowLeft: 25 },
+    capabilities: {},
+    guide: { welcomeSeen: false, jobCreated: false, started: false, finished: false },
   };
 }
 /** Fills what an older or partial settings file leaves out. */
@@ -1924,6 +2209,7 @@ function mergeSettings(x: Partial<Settings> | null | undefined): Settings {
   return {
     general: { ...d.general, ...(x.general ?? {}) }, dictation: { ...d.dictation, ...(x.dictation ?? {}) }, appearance: { ...d.appearance, ...(x.appearance ?? {}) },
     agents, team: { ...d.team, ...(x.team ?? {}) }, planner: { ...d.planner, ...(x.planner ?? {}) },
+    capabilities: { ...(x.capabilities ?? {}) }, guide: { ...d.guide, ...(x.guide ?? {}) },
   };
 }
 let settings: Settings = defaultSettings();
@@ -2052,11 +2338,89 @@ function pathRow(shown: string, changeLabel: string, onChange: () => void, onAut
   return row;
 }
 
-/** Ayarlar: general defaults, agents, quota thresholds and handover, team, appearance. */
+
+// ---------------------------------------------------------------- capability profiles (Settings -> Capabilities)
+const capList = (st: Settings, k: CapKey): CapPick[] => st.capabilities[k] ?? capDefaults[k] ?? [];
+/** The pick being added: capability and its draft. */
+let capAdding: { key: CapKey; pick: Pick3 } | null = null;
+/** "Opus 5.5", from an id or a family word ("sonnet", "terra"); no model = the agent's default. */
+function capModelName(agent: Agent, model: string | null | undefined): string {
+  if (!model) return defaultModel(agent)?.name ?? t('model.default');
+  const list = models?.[agent] ?? [];
+  const w = model.toLowerCase();
+  return (list.find((m) => m.id === model) ?? list.find((m) => m.id.toLowerCase().includes(w)))?.name ?? model;
+}
+const capUsable = (st: Settings, a: Agent) => !['off', 'missing', 'signedOut', 'noPlan'].includes(agentState(a, st.agents[a].enabled));
+function capRow(st: Settings, k: CapKey, redraw: () => void): HTMLElement {
+  const list = capList(st, k);
+  const row = el('div', 'cap-row');
+  const head = el('div', 'cap-head');
+  const text = el('div', 'set-text');
+  text.append(el('div', 'set-label', t(`caps.${k}` as MessageKey)), el('div', 'set-desc', t(`caps.${k}.desc` as MessageKey)));
+  head.append(text);
+  const def = capDefaults[k];
+  if (def && JSON.stringify(def) !== JSON.stringify(list)) {
+    const reset = el('button', 'link-btn', t('caps.reset'));
+    reset.onclick = () => { st.capabilities[k] = JSON.parse(JSON.stringify(def)); if (capAdding?.key === k) capAdding = null; redraw(); };
+    head.append(reset);
+  }
+  row.append(head);
+  const chips = el('div', 'cap-chips');
+  const set = (next: CapPick[]) => { st.capabilities[k] = next; redraw(); };
+  list.forEach((p, i) => {
+    const usable = capUsable(st, p.agent);
+    const chip = el('div', `cap-chip ${p.agent}${usable ? '' : ' faded'}`);
+    const effort = p.effort && !noEffort(p.agent, modelEfforts(p.agent, p.model ?? null)) ? EFFORT_NAME[p.effort] ?? p.effort : '';
+    const label = [capModelName(p.agent, p.model), effort].filter(Boolean).join(' · ');
+    chip.title = usable ? `${AGENT_NAME[p.agent]} · ${label}` : t('caps.unavailable', { agent: AGENT_NAME[p.agent] });
+    chip.append(el('span', 'cap-n', String(i + 1)), el('i', `dot ${p.agent}`), el('span', 'cap-name', label));
+    const up = el('button', 'icon-btn', '↑'); up.title = t('caps.moveUp'); up.disabled = i === 0;
+    up.onclick = () => { const n = [...list]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; set(n); };
+    const down = el('button', 'icon-btn', '↓'); down.title = t('caps.moveDown'); down.disabled = i === list.length - 1;
+    down.onclick = () => { const n = [...list]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; set(n); };
+    const del = el('button', 'icon-btn', '✕'); del.title = list.length === 1 ? t('caps.needOne') : t('caps.remove'); del.disabled = list.length === 1;
+    del.onclick = () => set(list.filter((_, j) => j !== i));
+    chip.append(up, down, del);
+    chips.append(chip);
+  });
+  const adding = capAdding?.key === k ? capAdding : null;
+  if (!adding) {
+    const add = el('button', 'btn-sm', t('caps.add'));
+    add.onclick = () => {
+      const first = AGENTS.find((a) => capUsable(st, a)) ?? AGENTS[0];
+      capAdding = { key: k, pick: { agent: first, model: null, effort: null } }; redraw();
+    };
+    chips.append(add);
+  }
+  row.append(chips);
+  if (adding) {
+    const d = adding.pick;
+    const box = el('div', 'cap-add');
+    const fixEffort = () => { if (d.effort && !modelEfforts(d.agent, d.model).includes(d.effort)) d.effort = null; };
+    box.append(
+      agentSeg(d.agent, (a) => { d.agent = a; d.model = null; fixEffort(); redraw(); }, true),
+      modelSelect(d.agent, d.model, (m) => { d.model = m; fixEffort(); redraw(); }),
+      effortSelect(modelEfforts(d.agent, d.model), d.effort, (e) => { d.effort = e; }, d.agent),
+    );
+    const ok = el('button', 'btn-sm primary', t('caps.addConfirm'));
+    ok.onclick = () => {
+      if (list.some((p) => p.agent === d.agent && (p.model ?? null) === d.model && (p.effort ?? null) === d.effort)) { toast(t('caps.exists')); return; }
+      capAdding = null; set([...list, { agent: d.agent, model: d.model, effort: d.effort }]);
+    };
+    const cancel = el('button', 'btn-sm', t('common.cancel')); cancel.onclick = () => { capAdding = null; redraw(); };
+    box.append(ok, cancel);
+    row.append(box);
+  }
+  return row;
+}
+
+/** Ayarlar: general defaults, agents, capability profiles, quota thresholds and handover, team, appearance. */
 function showSettings() {
   let pick = defaultEffort;
+  let resetGuide = false;
+  capAdding = null;
   const st: Settings = JSON.parse(JSON.stringify(settings));
-  const tabs: [string, string][] = [['general', t('settings.tab.general')], ['agents', t('settings.tab.agents')], ['quota', t('settings.tab.quota')], ['team', t('settings.tab.team')], ['look', t('settings.tab.look')]];
+  const tabs: [string, string][] = [['general', t('settings.tab.general')], ['agents', t('settings.tab.agents')], ['capabilities', t('settings.tab.capabilities')], ['quota', t('settings.tab.quota')], ['team', t('settings.tab.team')], ['look', t('settings.tab.look')]];
   const bar = el('div', 'tabs');
   const pane = el('div', 'set-pane');
   redrawSettings = () => { if (!$('dialog').hidden && pane.isConnected) draw(); };
@@ -2094,6 +2458,9 @@ function showSettings() {
       const pr = pathRow(folder, t('common.open'), () => invoke('open_folder', { path: folder }).catch((x) => toast(String(x))));
       pr.classList.add('narrow');
       r.append(setLine(t('settings.projects.label'), t('settings.projects.desc'), pr));
+      const again = el('button', 'btn-sm', resetGuide ? t('settings.guide.queued') : t('settings.guide.again')); again.disabled = resetGuide;
+      again.onclick = () => { st.guide = { welcomeSeen: false, jobCreated: false, started: false, finished: false }; resetGuide = true; draw(); };
+      r.append(setLine(t('settings.guide.label'), t('settings.guide.desc'), again));
     } else if (settingsTab === 'agents') {
       const head = el('div', 'tab-head'); head.append(el('span', 'muted', t('settings.agents.intro')), checkAgainButton('btn-sm'));
       pane.append(head);
@@ -2107,6 +2474,7 @@ function showSettings() {
         card.append(line);
         const info = s?.installed ? [s.version ? t('agent.version', { v: s.version }) : '', sourceLabel(s), planLabel(ag)].filter(Boolean).join(' · ') : '';
         if (info) card.append(el('div', 'muted small', info));
+        card.append(agentActions(ag, true, c.enabled));
         const shown = c.path || s?.path || '';
         card.append(pathRow(shown, t('common.change'), async () => {
           const f = await open({ multiple: false, directory: false, title: t('agent.path.pickTitle', { agent: AGENT_NAME[ag] }) });
@@ -2115,6 +2483,9 @@ function showSettings() {
         if (c.path !== (settings.agents[ag].path ?? '')) card.append(el('div', 'muted small', t('agent.path.unsaved')));
         pane.append(card);
       }
+    } else if (settingsTab === 'capabilities') {
+      const head = el('div', 'tab-head'); head.append(el('span', 'muted', t('caps.intro'))); pane.append(head);
+      for (const k of CAP_KEYS) pane.append(capRow(st, k, draw));
     } else if (settingsTab === 'quota') {
       const head = el('div', 'tab-head'); head.append(el('span', 'muted', t('settings.quota.intro'))); pane.append(head);
       const grid = el('div', 'qgrid'); pane.append(grid);
@@ -2199,11 +2570,12 @@ function showSettings() {
     if (settings.appearance.language !== beforeLang) { location.reload(); return; }
     closeDialog(); toast(t('settings.saved'));
     lastRowsKey = ''; await refresh(); reopenDrawer();
+    if (resetGuide) maybeShowWelcome(true);
   };
   const box = openDialog(t('settings.title'), t('settings.sub'), [bar, pane], [save]);
   box.classList.add('wide');
   // closing without saving puts a previewed theme back
-  onDialogClose = () => { redrawAgentTab = null; if (!saved) applyTheme(before); };
+  onDialogClose = () => { redrawAgentTab = null; capAdding = null; if (!saved) applyTheme(before); };
 }
 
 /** "Claude · Opus 5.5 · Orta · ekip: 3 rol" — the model and effort the engine will use, defaults included. */
@@ -2338,6 +2710,7 @@ function render(s: Snapshot) {
   const before = new Map((snap?.items ?? []).map((i) => [i.id, i.state]));
   const finished = s.items.find((i) => before.get(i.id) === 'running' && (i.state === 'done' || i.state === 'failed'));
   snap = s;
+  if (s.items.some((i) => i.state === 'done' && before.get(i.id) === 'running')) markGuide('finished');
   if (finished && $('drawer').hidden && $('dialog').hidden) window.setTimeout(() => openDrawer(finished), 0);
   $('demo-tag').hidden = !s.demo;
   const pill = $('pill'); pill.classList.toggle('running', s.running); $('pill-text').textContent = s.running ? t('pill.running') : t('pill.stopped');
@@ -2409,6 +2782,7 @@ async function addPaths(paths: string[]) {
   if (snap?.demo) { toast(t('demo.noFiles')); return; }
   try {
     const r = await invoke<AddResult>('add_files', { dir, paths });
+    if (r.added.length) markGuide('jobCreated');
     toast(r.skipped.length ? tp('add.addedSkipped', r.added.length, { list: r.skipped.join(', ') }) : tp('add.added', r.added.length));
     lastRowsKey = ''; await refresh();
   } catch (e) { toast(String(e)); }
@@ -2495,7 +2869,11 @@ async function main() {
   $('btn-stop-after').onclick = () => showStop(false);
   $('btn-stop-now').onclick = () => showStop(true);
   $('scrim').onclick = closeDrawer;
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDialog(); closeDrawer(); } });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('confirm').hidden) { closeConfirm(); return; }
+    closeDialog(); closeDrawer();
+  });
 
   // Files dropped on a waiting/failed job's row (or on its open panel) become its attachments;
   // anywhere else they join the queue as new jobs.
@@ -2523,16 +2901,26 @@ async function main() {
   dir = await invoke<string>('default_dir');
   try { defaultEffort = await invoke<string>('default_effort', { dir }); } catch { /* keep medium */ }
   try { settings = mergeSettings(await invoke<Settings>('settings', { dir })); } catch { /* defaults */ }
+  try { capDefaults = await invoke<Partial<Record<CapKey, CapPick[]>>>('capability_defaults'); } catch { /* no "Back to default" */ }
+  void listen<{ id: number; line: string }>('agent-action-progress', (e) => onActionProgress(e.payload)).catch(() => { /* not inside the app */ });
+  void listen<ActionDone>('agent-action-done', (e) => onActionDone(e.payload)).catch(() => { /* not inside the app */ });
   await loadDictationInfo();
   // an older window kept the theme only in the browser store; the settings file wins once it names one
   if (!forced) applyTheme(settings.appearance.theme === 'system' ? storedTheme() : settings.appearance.theme);
   await refresh();
-  void checkAgents(false).then(maybeShowSetup);
+  const demoOpen = await invoke<{ row: number | null; dialog: string | null } | null>('demo_open');
+  initGuide(demoOpen?.dialog ?? null);
+  if (snap) { lastRowsKey = ''; render(snap); }
+  void checkAgents(false).then(() => { if (!maybeShowWelcome(demoOpen?.dialog === 'welcome')) maybeShowSetup(); });
   $('update-pill').onclick = showUpdate;
   void getVersion().then((v) => { appVersion = v; }).catch(() => { /* not inside the app */ });
   scheduleUpdateCheck();
-  window.addEventListener('focus', () => { if (agentCheckedAt && Date.now() - agentCheckedAt > 10 * 60 * 1000) void checkAgents(true); });
-  const demoOpen = await invoke<{ row: number | null; dialog: string | null } | null>('demo_open');
+  window.addEventListener('focus', () => {
+    // back from a sign-in window: look again at once
+    const waiting = [...actionRuns.values()].some((r) => r.phase === 'done' && r.reason === 'terminal');
+    if (waiting) void checkAgents(true, true);
+    else if (agentCheckedAt && Date.now() - agentCheckedAt > 10 * 60 * 1000) void checkAgents(true);
+  });
   if ((demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') && demoOpen.row && snap?.items[demoOpen.row - 1]) {
     // a sample suggestion with a second opinion, and the ⚙ settings open (screenshots only)
     const it = snap.items[demoOpen.row - 1];
