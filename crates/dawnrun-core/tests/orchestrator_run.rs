@@ -183,11 +183,40 @@ fn env(f: &Fx, config: Orchestra, script: &Arc<Script>, av: Availability) -> Env
         models: Arc::new(lists),
         resume: false,
         poll: Duration::from_millis(20),
+        codex_free: Arc::new(|| false),
     }
 }
 
 fn claude_lead() -> Lead {
     Lead::Pick(Pick::new(Agent::Claude, Some("opus"), None))
+}
+
+#[test]
+fn image_tasks_skip_codex_on_the_free_plan() {
+    let f = fx();
+    let script = Arc::new(Script::new(&[plan(&[("pic", "images", &[]), ("code", "frontend", &[])])]));
+    let mut e = env(&f, Orchestra { lead: claude_lead(), ..Orchestra::default() }, &script, Availability::all_usable());
+    e.codex_free = Arc::new(|| true);
+    let r = orchestrator::run_job(e);
+    assert_eq!(r.exit, Exit::Done, "{}", r.last_message);
+    let by = |id: &str| script.seen("task").into_iter().find(|c| c.1 == id).unwrap().0;
+    // Images would go to Codex first; on the Free plan they go to the next pick (Antigravity)
+    assert_eq!(by("pic"), Agent::Antigravity);
+    // other work still uses Codex
+    assert_eq!(by("code"), Agent::Codex);
+}
+
+#[test]
+fn an_antigravity_image_quota_error_moves_all_image_tasks_away() {
+    let f = fx();
+    let script = Arc::new(Script::new(&[plan(&[("p1", "images", &[]), ("p2", "images", &["p1"])])]));
+    // Codex is not available, so images start on Antigravity, whose separate image quota is gone
+    script.quota.lock().unwrap().push(("p1".into(), Agent::Antigravity));
+    let av = Availability::all_usable().without(Agent::Codex);
+    let r = orchestrator::run_job(env(&f, Orchestra { lead: claude_lead(), ..Orchestra::default() }, &script, av));
+    assert_eq!(r.exit, Exit::Done, "{}", r.last_message);
+    let seen: Vec<(Agent, String)> = script.seen("task");
+    assert_eq!(seen, [(Agent::Antigravity, "p1".to_string()), (Agent::Claude, "p1".to_string()), (Agent::Claude, "p2".to_string())]);
 }
 
 fn files_on(cwd: &Path, branch: &str) -> Vec<String> {

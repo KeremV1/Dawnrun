@@ -240,6 +240,7 @@ tasks, so the prompt names the goal, the files, the constraints and how to check
 the graph shallow: as much as possible in parallel.\n\
 - \"capability\" is the kind of work: {caps}. Use review/research only for read-only tasks.\n\
 - \"size\" is \"s\", \"m\" or \"l\" (how long one worker needs). Keep every task finishable in one run.\n\
+- Image generation: at most 6-8 images per task; split a longer series over several tasks and say what must vary as well as what must match.\n\
 - If splitting is not worth it, answer with ONE task.\n\
 - Optionally add \"test\": a shell command that checks the finished project.\n\n\
 Answer with ONLY one JSON object, no other text:\n\

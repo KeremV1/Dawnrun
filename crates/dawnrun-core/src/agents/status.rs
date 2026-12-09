@@ -208,7 +208,7 @@ fn codex_plan_in(home: &std::path::Path) -> Option<String> {
     (!p.is_empty()).then_some(p)
 }
 
-fn codex_plan() -> Option<String> {
+pub(crate) fn codex_plan() -> Option<String> {
     let home = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from).or_else(|| super::home().map(|h| h.join(".codex")))?;
     codex_plan_in(&home)
 }

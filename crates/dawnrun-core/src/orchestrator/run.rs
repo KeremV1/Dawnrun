@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -60,6 +60,8 @@ pub struct Env {
     pub resume: bool,
     /// How often loops look at stop files and answers.
     pub poll: Duration,
+    /// The Codex login is on the Free plan (it cannot generate images).
+    pub codex_free: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 fn real_run(a: Agent, s: &RunSpec) -> RunResult {
@@ -106,6 +108,7 @@ impl Env {
             models: Arc::new(move || ModelLists::load(&q)),
             resume: item.thread.is_some(),
             poll: Duration::from_millis(300),
+            codex_free: Arc::new(|| agents::status::codex_plan().is_some_and(|p| p == "free")),
         }
     }
 }
@@ -283,7 +286,9 @@ fn go(env: Env) -> RunResult {
         normalize_for_resume(&mut st, repo.is_some());
     }
     let layout = Layout::new(&env.config.workers, lead, &models);
-    let core = Arc::new(Core { store: Store::new(qp.clone(), st), repo, integ, layout, env, attempt: AtomicU32::new(0) });
+    // image work: Codex's Free plan cannot generate images
+    let image_block = Mutex::new(if (env.codex_free)() { vec![Agent::Codex] } else { Vec::new() });
+    let core = Arc::new(Core { store: Store::new(qp.clone(), st), repo, integ, layout, env, attempt: AtomicU32::new(0), image_block });
     core.drive(fresh)
 }
 
@@ -317,6 +322,9 @@ struct Core {
     integ: Option<PathBuf>,
     layout: Layout,
     attempt: AtomicU32,
+    /// Agents that get no image tasks: Codex on the Free plan, Antigravity once an image task hit its (hidden,
+    /// separate) image quota.
+    image_block: Mutex<Vec<Agent>>,
 }
 
 /// What one task thread reports back.
@@ -359,6 +367,14 @@ impl Core {
             (Some(r), Some(i)) => r.work_dir(i),
             _ => self.env.cwd.clone(),
         }
+    }
+
+    /// `av` for a task of this capability: for images, without the agents that cannot do them now.
+    fn av_for(&self, cap: Option<Capability>, av: Availability) -> Availability {
+        if cap != Some(Capability::Images) {
+            return av;
+        }
+        self.image_block.lock().unwrap_or_else(|e| e.into_inner()).iter().fold(av, |a, x| a.without(*x))
     }
 
     fn avail(&self) -> (Availability, ModelLists, crate::capabilities::Profiles) {
@@ -560,9 +576,10 @@ impl Core {
             }
             if halt.is_none() {
                 let (av, models, profiles) = self.avail();
-                let ctx = Ctx { profiles: &profiles, av: &av, models: &models };
                 for id in sched.ready() {
                     let Some(t) = self.store.get().tasks.into_iter().find(|t| t.id == id) else { continue };
+                    let av_task = self.av_for(t.capability, av.clone());
+                    let ctx = Ctx { profiles: &profiles, av: &av_task, models: &models };
                     let a = if force_lead.contains(&id) {
                         routing::assign_lead(&self.layout, &ctx, &|s| sched.entry_free(s))
                     } else {
@@ -676,8 +693,16 @@ impl Core {
             let r = self.agent_run(&p, &dir, prompt_for(&note), &slug, None);
             let class = classify(&r);
             if matches!(class, Class::Quota | Class::Unavailable) {
+                if t.capability == Some(Capability::Images) && p.agent == Agent::Antigravity {
+                    // its image quota is a separate pool that the usage numbers do not show: no more image tasks for it
+                    let mut b = self.image_block.lock().unwrap_or_else(|e| e.into_inner());
+                    if !b.contains(&Agent::Antigravity) {
+                        b.push(Agent::Antigravity);
+                    }
+                }
                 if i == 0 {
                     let (av, models, profiles) = self.avail();
+                    let av = self.av_for(t.capability, av);
                     if let Some(alt) = routing::after_quota(&p, &Ctx { profiles: &profiles, av: &av, models: &models }) {
                         seq.push(alt);
                     }
