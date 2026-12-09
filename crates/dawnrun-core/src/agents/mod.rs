@@ -13,6 +13,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod discover;
+pub mod install;
 pub mod locate;
 pub mod status;
 
