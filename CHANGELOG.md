@@ -6,39 +6,43 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0]
+
 ### Added
 
-- **Orchestrator in the window**: "Orchestrator" is a fourth choice when you add a job (lead: auto or your pick; workers: auto or
-  your own lines with a count and an optional kind of work; "let me approve the plan"; isolation; test command). A pick that
-  cannot be used right now is faded with "instead: ...". A job's panel shows its waves and task cards (agent, substitution,
-  time, merged, summary), the result branch with a copy button, and the test, review and repair outcome; a ready plan shows
-  a "Plan ready - review" button where you can edit, approve or reject it.
-- Settings -> Team: "Orchestrator: agents at the same time" (1, 3, 6, 12, 18 or 24; default 6) with an info popover and a
-  warning above 6. It caps the worker counts and the total number of tasks running at once.
-- **Orchestrator** (engine; the window comes later): a job with `agent: orchestrator` is planned by a lead model,
-  split into tasks that run in waves on the right agent for each kind of work (several of the same worker at once
-  for a swarm), merged, tested and reviewed by another agent, with up to two repair rounds. It works with three
-  agents, two, or just one; a task whose agent has no quota left moves to another agent of the same strength.
-- In a git repository every writing task works in its own worktree and the results are merged one by one into the
-  branch `dawnrun/<job id>`, which is left for you; your own branch and folder are never touched. A merge conflict
-  gets a fix task for the lead. Outside git the workers share the folder and own separate files.
-- Optional plan approval: the job pauses after planning until the plan is approved (or rejected).
-- Orchestrator progress shows on the board, the run summary and an `orchestra.json` per job.
-
-- Agents are found in many more places: npm, Scoop and winget folders, Microsoft Store packages, `Program Files`
-  and common program folders on every fixed drive, Homebrew, nvm and fnm. When nothing turns up quickly, a short
-  bounded search runs once.
-- Dawnrun remembers where each agent was found and checks that spot first next time; a path set in Settings
-  still wins.
+- **Orchestrator**: a fourth choice next to Claude, Codex and Antigravity when you add a job. A lead model plans the
+  job, splits it into tasks and Dawnrun runs them in waves, each on the right agent and model for its kind of work
+  (several copies of one worker at once for a swarm), then merges, tests and has another agent review the result,
+  with up to two repair rounds.
+  - Lead and workers are yours to pick (any mix of Claude, Codex and Antigravity models, each with a count), or
+    "Auto" from the Capabilities tab.
+  - It works with three agents, two or one. A worker that cannot run, or runs out of quota mid-task, is replaced
+    by a model of the same strength on another agent ("instead: ..." shows ahead of time); with nothing left the
+    lead does the task.
+  - In a git repository every writing task works in its own worktree and the results are merged one by one into
+    the branch `dawnrun/<job id>`, which is left for you; your own branch and folder are never touched. Outside git
+    the workers share the folder and own separate files.
+  - Optional plan approval: review the plan, edit task titles and prompts, remove tasks, then approve or reject.
+  - The job panel shows the waves and task cards (agent, substitution, time, merged), the result branch with a copy
+    button, and the test, review and repair outcome.
+- Settings -> Team: "Orchestrator: agents at the same time" (1, 3, 6, 12, 18 or 24; default 6), with an explanation
+  of what more agents cost (quota, merging, computer load).
 - Settings has a new **Capabilities** tab: for each kind of work (lead, architecture, frontend, backend, testing,
   review, images, audio and video, research, docs) an ordered list of preferred agent, model and effort, with
   reorder, add, remove and "Back to default". Choices on an agent that is off or not ready show faded.
-- **Install, Update and Sign in** buttons on the agent cards (first-run dialog and Settings → Agents). Each one
-  first shows what it will run, as an exact command, and runs only after you confirm; progress shows on the card
-  with the output one click away. A Store or editor copy is not updated by Dawnrun; the card says who does.
-- A **welcome screen** for new users (what Dawnrun does, the three agents with their buttons) and a short
-  getting-started guide: a checklist and the empty-queue hints stay until you have created, started and finished a
-  first job. Settings → General → "Show the guide again" brings both back. Existing users never see them.
+- **Install, Update and Sign in** buttons on the agent cards (first-run dialog and Settings -> Agents). Each one
+  first shows the exact command it will run and runs only after you confirm; progress shows on the card. A Store or
+  editor copy is not updated by Dawnrun; the card says who does.
+- A **welcome screen** for new users and a short getting-started guide (a checklist and the empty-queue hints) that
+  stays until you have created, started and finished a first job. Settings -> General -> "Show the guide again".
+  Existing users never see them.
+- Agents are found in many more places: npm, Scoop and winget folders, Microsoft Store packages, `Program Files`
+  and common program folders on every fixed drive, Homebrew, nvm and fnm. Dawnrun remembers where each agent was
+  found; a path set in Settings still wins.
+
+### Changed
+
+- New logo.
 
 ### Fixed
 
@@ -183,7 +187,9 @@ Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
 - The window text is Turkish for now; an English interface is on the roadmap.
 - Installers are not code-signed yet.
 
-[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KeremV1/Dawnrun/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/KeremV1/Dawnrun/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/KeremV1/Dawnrun/compare/v0.5.1...v0.5.3
 [0.5.1]: https://github.com/KeremV1/Dawnrun/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KeremV1/Dawnrun/compare/v0.4.0...v0.5.0

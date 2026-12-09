@@ -688,7 +688,7 @@ button.mic.recording, .drawer .mic.recording { color: var(--bad); border-color: 
 .orch-row.antigravity { border-left-color: var(--agy); }
 .orch-row.faded > .orch-line { opacity: 0.55; }
 .orch-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.orch-line .sel-wrap { min-width: 130px; flex: 1; }
+.orch-line .sel-wrap { min-width: 150px; flex: 1 1 0; }
 .orch-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .orch-meta .tier { font-weight: 600; }
 .orch-meta .instead { color: var(--warn); font-weight: 600; }
