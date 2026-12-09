@@ -25,6 +25,8 @@ pub struct QueuePaths {
     /// Antigravity's third-party pool limits (Claude models run through Antigravity).
     pub antigravity_third_limits: PathBuf,
     pub settings: PathBuf,
+    /// Where each agent program was last found.
+    pub agent_paths: PathBuf,
     pub lock: PathBuf,
     pub stop_after: PathBuf,
     pub stop_now: PathBuf,
@@ -51,6 +53,7 @@ impl QueuePaths {
             antigravity_gemini_limits: data.join("quota-antigravity-gemini.json"),
             antigravity_third_limits: data.join("quota-antigravity-3p.json"),
             settings: data.join("settings.json"),
+            agent_paths: data.join("agent-paths.json"),
             lock: data.join("running.lock"),
             stop_after: data.join("STOP-AFTER"),
             stop_now: data.join("STOP-NOW"),

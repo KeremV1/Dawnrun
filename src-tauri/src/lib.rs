@@ -786,7 +786,9 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
     if demo::enabled() {
         return Ok(demo::agent_statuses());
     }
-    let settings = Settings::load(&queue(&dir)?);
+    let qp = queue(&dir)?;
+    let settings = Settings::load(&qp);
+    let cache_file = qp.agent_paths.clone();
     let key = Agent::ALL.map(|a| custom_path(a, &settings).to_string());
     if !recheck {
         if let Some((at, k, s)) = cache.0.lock().map_err(|e| e.to_string())?.as_ref() {
@@ -797,9 +799,9 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
     }
     let statuses = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|s| {
-            let codex = s.spawn(|| agents::agent_status(Agent::Codex, &settings));
-            let antigravity = s.spawn(|| agents::agent_status(Agent::Antigravity, &settings));
-            let claude = agents::agent_status(Agent::Claude, &settings);
+            let codex = s.spawn(|| agents::agent_status(Agent::Codex, &settings, Some(&cache_file)));
+            let antigravity = s.spawn(|| agents::agent_status(Agent::Antigravity, &settings, Some(&cache_file)));
+            let claude = agents::agent_status(Agent::Claude, &settings, Some(&cache_file));
             AgentStatuses { codex: codex.join().unwrap_or_default(), claude, antigravity: antigravity.join().unwrap_or_default() }
         })
     })

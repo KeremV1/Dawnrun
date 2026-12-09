@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::locate::{custom_path_invalid, locate, Source};
+use super::locate::{custom_path_invalid, locate_cached, Source};
 use super::{no_window, Launcher};
 use crate::defaults::Settings;
 use crate::i18n::t;
@@ -263,9 +263,9 @@ pub fn probe(agent: Agent, launcher: &Launcher) -> Probe {
 }
 
 /// Full status of one agent for the given settings (blocking, a few seconds at most).
-pub fn agent_status(agent: Agent, settings: &Settings) -> AgentStatus {
+pub fn agent_status(agent: Agent, settings: &Settings, cache: Option<&std::path::Path>) -> AgentStatus {
     let invalid = custom_path_invalid(agent, settings);
-    let Some(found) = locate(agent, settings) else {
+    let Some(found) = locate_cached(agent, settings, cache) else {
         return AgentStatus {
             source: "none".into(),
             custom_path_invalid: invalid,
@@ -406,7 +406,7 @@ mod tests {
     fn missing_and_invalid_custom_path() {
         let mut s = Settings::default();
         s.agents.claude.path = "/definitely/not/here/claude".into();
-        let st = agent_status(Agent::Claude, &s);
+        let st = agent_status(Agent::Claude, &s, None);
         assert!(!st.installed && st.custom_path_invalid && st.source == "none" && st.detail.is_some());
     }
 
@@ -416,7 +416,7 @@ mod tests {
     fn print_real_statuses() {
         let s = Settings::default();
         for a in Agent::ALL {
-            let st = agent_status(a, &s);
+            let st = agent_status(a, &s, None);
             println!("{}: installed={} signedIn={:?} plan={:?} planOk={:?}", a.name(), st.installed, st.signed_in, st.plan, st.plan_ok);
         }
     }

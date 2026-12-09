@@ -1,8 +1,10 @@
 //! Finding the agent programs on this computer.
 //!
-//! Order: the path the user set in Settings (and nothing else when it is set) -> PATH -> the agent's own
-//! install locations -> the desktop app -> the extension of a VS Code family editor (newest version wins).
-//! Antigravity's desktop app and editor do not carry `agy`: only PATH and its installer's folder count.
+//! Order: the path the user set in Settings (and nothing else when it is set) -> the remembered find (when
+//! it still exists) -> PATH -> the agent's own install locations -> the desktop app -> the extension of a
+//! VS Code family editor (newest version wins) -> package-manager and common program folders on every
+//! fixed drive -> a bounded scan (see `discover`). Antigravity's desktop app and editor do not carry `agy`:
+//! only PATH, its installer's folder and the folders after them count.
 //!
 //! The layout of every system is a pure function of [`Roots`] (os, arch, home, app-data folder), so the
 //! tests check the Windows, macOS and Linux layouts with temp folders on any host.
@@ -12,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::discover;
 use crate::defaults::Settings;
 use crate::queue::Agent;
 
@@ -60,6 +63,16 @@ pub struct Roots {
     /// `std::env::consts::OS` / `ARCH` values ("windows" | "macos" | "linux", "x86_64" | "aarch64").
     pub os: &'static str,
     pub arch: &'static str,
+    /// Windows `%LOCALAPPDATA%` (falls back to `home\AppData\Local`).
+    pub local_app_data: Option<PathBuf>,
+    /// Windows fixed drives (`C:\`, `D:\`...); empty elsewhere.
+    pub drives: Vec<PathBuf>,
+    /// Windows `%SCOOP%`.
+    pub scoop: Option<PathBuf>,
+    /// `NPM_CONFIG_PREFIX`.
+    pub npm_prefix_env: Option<PathBuf>,
+    /// The file system root for absolute system folders (`/opt`, `/usr/local`); `/` for real runs.
+    pub fs_root: PathBuf,
 }
 
 impl Roots {
@@ -69,7 +82,17 @@ impl Roots {
             app_data: std::env::var_os("APPDATA").map(PathBuf::from),
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
+            local_app_data: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+            drives: discover::fixed_drives(),
+            scoop: std::env::var_os("SCOOP").map(PathBuf::from),
+            npm_prefix_env: std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from),
+            fs_root: PathBuf::from("/"),
         })
+    }
+
+    /// Roots with only the basics set (tests fill in what they need).
+    pub fn basic(home: PathBuf, app_data: Option<PathBuf>, os: &'static str, arch: &'static str) -> Roots {
+        Roots { home, app_data, os, arch, local_app_data: None, drives: Vec::new(), scoop: None, npm_prefix_env: None, fs_root: PathBuf::from("/nonexistent-root") }
     }
 
     fn exe(&self, name: &str) -> String {
@@ -106,7 +129,7 @@ impl Roots {
 }
 
 /// `openai.chatgpt-26.1120.50957-win32-x64` with prefix `openai.chatgpt-` -> ([26, 1120, 50957], "win32-x64").
-fn split_version(name: &str, prefix: &str) -> Option<(Vec<u64>, String)> {
+pub(super) fn split_version(name: &str, prefix: &str) -> Option<(Vec<u64>, String)> {
     let rest = name.strip_prefix(prefix)?;
     let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
     let nums: Vec<u64> = rest[..end].split('.').filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
@@ -214,8 +237,45 @@ fn codex_desktop(roots: &Roots, probe_system: bool) -> Option<Located> {
     None
 }
 
-/// Automatic discovery over the given roots.
+/// The program file names of an agent on this system, in preference order.
+fn names_of(agent: Agent, roots: &Roots) -> Vec<String> {
+    let mut names = vec![roots.exe(match agent {
+        Agent::Codex => "codex",
+        Agent::Claude => "claude",
+        Agent::Antigravity => "agy",
+    })];
+    if agent == Agent::Claude && roots.os == "windows" {
+        names.push("claude.cmd".into());
+    }
+    names
+}
+
+/// The quick checks over the given roots: PATH, installer, desktop app, editor extension, package-manager
+/// folders. Nothing here walks folders.
 pub fn locate_auto_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, probe_system: bool) -> Option<Located> {
+    locate_classic(agent, roots, path_var, probe_system).or_else(|| {
+        let path = discover::find_known(roots, &names_of(agent, roots))?;
+        Some(Located { path, source: Source::Installer })
+    })
+}
+
+/// Everything automatic: remembered find, quick checks, then the bounded wide scan. A new find is
+/// remembered in `cache`.
+pub fn resolve_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, probe_system: bool, cache: Option<&Path>, budget: std::time::Duration) -> Option<Located> {
+    if let Some(l) = cache.and_then(|c| discover::cache_get(c, agent)) {
+        return Some(l);
+    }
+    let found = locate_auto_in(agent, roots, path_var, probe_system).or_else(|| {
+        let path = discover::wide_scan(roots, &names_of(agent, roots), budget)?;
+        Some(Located { path, source: Source::Installer })
+    })?;
+    if let Some(c) = cache {
+        discover::cache_put(c, agent, &found);
+    }
+    Some(found)
+}
+
+fn locate_classic(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, probe_system: bool) -> Option<Located> {
     match agent {
         Agent::Codex => {
             let exe = roots.exe("codex");
@@ -274,27 +334,38 @@ pub fn custom_path_invalid(agent: Agent, settings: &Settings) -> bool {
     !p.is_empty() && !Path::new(p).is_file()
 }
 
-/// Finds the agent: the path from Settings when set, else automatic discovery.
+/// Finds the agent: the path from Settings when set (and nothing else), else automatic discovery
+/// without a remembered find.
 pub fn locate(agent: Agent, settings: &Settings) -> Option<Located> {
+    locate_cached(agent, settings, None)
+}
+
+/// Like [`locate`], with the remembered finds in `cache` (a file under the queue's `Logs/.data/`).
+/// May take a couple of seconds the first time nothing is found: call it off the UI thread.
+pub fn locate_cached(agent: Agent, settings: &Settings, cache: Option<&Path>) -> Option<Located> {
     let custom = custom_path(agent, settings);
     if !custom.is_empty() {
         let path = PathBuf::from(custom);
         return path.is_file().then_some(Located { path, source: Source::Custom });
     }
-    locate_auto(agent)
+    locate_auto_cached(agent, cache)
 }
 
-/// Automatic discovery only (ignores Settings).
+/// Automatic discovery only (ignores Settings and the cache).
 pub fn locate_auto(agent: Agent) -> Option<Located> {
+    locate_auto_cached(agent, None)
+}
+
+fn locate_auto_cached(agent: Agent, cache: Option<&Path>) -> Option<Located> {
     let roots = Roots::real()?;
-    locate_auto_in(agent, &roots, std::env::var_os("PATH").as_deref(), true)
+    resolve_in(agent, &roots, std::env::var_os("PATH").as_deref(), true, cache, discover::SCAN_BUDGET)
 }
 
 /// The program path for an agent named "codex" | "claude" | "antigravity", honouring the Settings of queue `qp`.
 /// An unknown name means Codex.
 pub fn find_for(name: &str, qp: &crate::paths::QueuePaths) -> Option<PathBuf> {
     let agent = Agent::parse(name).unwrap_or(Agent::Codex);
-    locate(agent, &Settings::load(qp)).map(|l| l.path)
+    locate_cached(agent, &Settings::load(qp), Some(&qp.agent_paths)).map(|l| l.path)
 }
 
 #[cfg(test)]
@@ -302,7 +373,7 @@ mod tests {
     use super::*;
 
     fn roots(t: &Path, os: &'static str) -> Roots {
-        Roots { home: t.join("home"), app_data: Some(t.join("appdata")), os, arch: "x86_64" }
+        Roots::basic(t.join("home"), Some(t.join("appdata")), os, "x86_64")
     }
 
     fn touch(p: &Path) {
@@ -423,5 +494,203 @@ mod tests {
         let got = locate(Agent::Codex, &s).unwrap();
         assert_eq!(got.source, Source::Custom);
         assert!(!custom_path_invalid(Agent::Codex, &s));
+    }
+
+    // ---- package-manager folders, other drives, the wide scan, the cache
+
+    fn win(t: &Path) -> Roots {
+        let mut r = roots(t, "windows");
+        r.local_app_data = Some(t.join("local"));
+        r.drives = vec![t.join("C"), t.join("D")];
+        r
+    }
+
+    fn found(agent: Agent, r: &Roots) -> Located {
+        locate_auto_in(agent, r, None, false).unwrap_or_else(|| panic!("{agent:?} not found"))
+    }
+
+    #[test]
+    fn windows_package_manager_folders() {
+        let t = tempfile::tempdir().unwrap();
+        let cases: [(Agent, &str); 7] = [
+            (Agent::Claude, "appdata/npm/claude.cmd"),
+            (Agent::Codex, "home/scoop/shims/codex.exe"),
+            (Agent::Codex, "D/scoop/shims/codex.exe"),
+            (Agent::Claude, "local/Microsoft/WinGet/Links/claude.exe"),
+            (Agent::Codex, "local/Microsoft/WindowsApps/codex.exe"),
+            (Agent::Antigravity, "local/agy/bin/agy.exe"),
+            (Agent::Codex, "home/.local/bin/codex.exe"),
+        ];
+        for (n, (agent, rel)) in cases.into_iter().enumerate() {
+            let tmp = t.path().join(n.to_string());
+            let r = win(&tmp);
+            assert!(locate_auto_in(agent, &r, None, false).is_none());
+            touch(&tmp.join(rel));
+            let got = found(agent, &r);
+            assert!(got.path.ends_with(Path::new(rel).file_name().unwrap()), "{rel}");
+            assert_eq!(got.source, Source::Installer);
+        }
+    }
+
+    #[test]
+    fn npm_prefix_from_env_and_npmrc() {
+        let t = tempfile::tempdir().unwrap();
+        let mut r = win(&t.path().join("a"));
+        r.npm_prefix_env = Some(t.path().join("a/custom-npm"));
+        touch(&t.path().join("a/custom-npm/claude.cmd"));
+        assert!(found(Agent::Claude, &r).path.starts_with(t.path().join("a/custom-npm")));
+        let r = win(&t.path().join("b"));
+        std::fs::create_dir_all(&r.home).unwrap();
+        std::fs::write(r.home.join(".npmrc"), format!("registry=x\nprefix={}\n", t.path().join("b/npmglobal").display())).unwrap();
+        touch(&t.path().join("b/npmglobal/codex.exe"));
+        assert!(found(Agent::Codex, &r).path.starts_with(t.path().join("b/npmglobal")));
+    }
+
+    #[test]
+    fn unix_package_manager_folders_and_newest_node_version() {
+        let t = tempfile::tempdir().unwrap();
+        for rel in [".npm-global/bin", ".bun/bin", ".volta/bin", "opt/homebrew/bin", "usr/local/bin"] {
+            let tmp = t.path().join(rel.replace('/', "_"));
+            let mut r = roots(&tmp, "macos");
+            r.fs_root = tmp.join("fs");
+            let base = if rel.starts_with('.') { r.home.clone() } else { r.fs_root.clone() };
+            touch(&base.join(rel).join("claude"));
+            assert!(found(Agent::Claude, &r).path.starts_with(base.join(rel)), "{rel}");
+        }
+        let r = roots(&t.path().join("nvm"), "linux");
+        for v in ["v18.9.0", "v20.11.1", "v20.2.0"] {
+            touch(&r.home.join(".nvm/versions/node").join(v).join("bin/codex"));
+        }
+        assert!(found(Agent::Codex, &r).path.to_string_lossy().contains("v20.11.1"));
+        let r = roots(&t.path().join("fnm"), "linux");
+        touch(&r.home.join(".local/share/fnm/node-versions/v22.1.0/installation/bin/agy"));
+        assert_eq!(found(Agent::Antigravity, &r).source, Source::Installer);
+    }
+
+    const BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+    fn wide(agent: Agent, r: &Roots) -> Option<PathBuf> {
+        discover::wide_scan(r, &names_of(agent, r), BUDGET)
+    }
+
+    #[test]
+    fn wide_scan_finds_programs_on_every_drive() {
+        let t = tempfile::tempdir().unwrap();
+        let cases: [(Agent, &str); 6] = [
+            (Agent::Claude, "D/Program Files/Anthropic/Claude/claude.exe"),
+            (Agent::Codex, "C/Program Files (x86)/OpenAI/bin/codex.exe"),
+            (Agent::Codex, "local/Programs/Codex/resources/codex.exe"),
+            (Agent::Antigravity, "D/Tools/agy/agy.exe"),
+            (Agent::Claude, "D/Programs/claude.exe"),
+            (Agent::Claude, "local/Microsoft/WinGet/Packages/Anthropic.Claude_x/claude.exe"),
+        ];
+        for (n, (agent, rel)) in cases.into_iter().enumerate() {
+            let tmp = t.path().join(n.to_string());
+            let r = win(&tmp);
+            assert!(locate_auto_in(agent, &r, None, false).is_none());
+            assert!(wide(agent, &r).is_none());
+            touch(&tmp.join(rel));
+            assert_eq!(wide(agent, &r).unwrap(), tmp.join(rel));
+            // the full lookup reaches it too
+            assert_eq!(resolve_in(agent, &r, None, false, None, BUDGET).unwrap().path, tmp.join(rel));
+        }
+    }
+
+    #[test]
+    fn wide_scan_store_package_and_unreadable_windows_apps() {
+        let t = tempfile::tempdir().unwrap();
+        let r = win(&t.path().join("a"));
+        // WindowsApps that does not exist (or cannot be listed) is not an error
+        assert!(wide(Agent::Codex, &r).is_none());
+        let r = win(&t.path().join("b"));
+        touch(&r.drives[0].join("Program Files/WindowsApps/OpenAI.Codex_26.1.0.0_x64__abc/app/resources/codex.exe"));
+        touch(&r.drives[0].join("Program Files/WindowsApps/Other.App_1.0_x64__abc/app/resources/codex.exe"));
+        let got = wide(Agent::Codex, &r).unwrap();
+        assert!(got.to_string_lossy().contains("OpenAI.Codex_26.1.0.0"));
+    }
+
+    #[test]
+    fn wide_scan_is_bounded() {
+        let t = tempfile::tempdir().unwrap();
+        let r = win(t.path());
+        // too deep, and inside node_modules: neither counts
+        touch(&r.drives[1].join("Tools/a/b/c/d/claude.exe"));
+        touch(&r.drives[1].join("Tools/node_modules/claude.exe"));
+        touch(&r.drives[0].join("Program Files/Vendor/node_modules/claude.exe"));
+        assert!(wide(Agent::Claude, &r).is_none());
+        // a spent budget stops the walk before anything is read
+        touch(&r.drives[1].join("Tools/claude.exe"));
+        assert!(discover::wide_scan(&r, &names_of(Agent::Claude, &r), std::time::Duration::ZERO).is_none());
+        assert!(wide(Agent::Claude, &r).is_some());
+    }
+
+    #[test]
+    fn unix_wide_scan_opt() {
+        let t = tempfile::tempdir().unwrap();
+        let mut r = roots(t.path(), "linux");
+        r.fs_root = t.path().join("fs");
+        touch(&r.fs_root.join("opt/tool/codex"));
+        assert!(wide(Agent::Codex, &r).is_some());
+    }
+
+    #[test]
+    fn cache_hit_miss_and_stale() {
+        let t = tempfile::tempdir().unwrap();
+        let r = win(t.path());
+        let cache = t.path().join("data/agent-paths.json");
+        // miss: nothing known, nothing remembered
+        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).is_none());
+        assert!(!cache.exists());
+        // found by the wide scan -> remembered
+        let exe = r.drives[1].join("Tools/claude.exe");
+        touch(&exe);
+        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap().path, exe);
+        assert!(cache.is_file());
+        // hit: used first, even though a quick location now has one too
+        touch(&r.home.join(".local/bin/claude.exe"));
+        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap().path, exe);
+        assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().path, exe);
+        assert!(discover::cache_get(&cache, Agent::Codex).is_none());
+        // stale: the file is gone -> looked up again and the cache is replaced
+        std::fs::remove_file(&exe).unwrap();
+        assert!(discover::cache_get(&cache, Agent::Claude).is_none());
+        let got = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap();
+        assert_eq!(got.path, r.home.join(".local/bin/claude.exe"));
+        assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().path, got.path);
+        // a broken cache file is ignored
+        std::fs::write(&cache, "{not json").unwrap();
+        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).is_some());
+    }
+
+    #[test]
+    fn cache_keeps_the_editor_label_and_agents_apart() {
+        let t = tempfile::tempdir().unwrap();
+        let r = roots(t.path(), "linux");
+        let cache = t.path().join("c.json");
+        touch(&r.home.join(".cursor/extensions/anthropic.claude-code-2.1.1-linux-x64/resources/native-binary/claude"));
+        touch(&r.home.join(".local/bin/agy"));
+        let a = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap();
+        resolve_in(Agent::Antigravity, &r, None, false, Some(&cache), BUDGET).unwrap();
+        assert_eq!(a.source, Source::Editor("Cursor".into()));
+        assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().source, Source::Editor("Cursor".into()));
+        assert_eq!(discover::cache_get(&cache, Agent::Antigravity).unwrap().path, r.home.join(".local/bin/agy"));
+    }
+
+    #[test]
+    fn manual_path_beats_the_cache() {
+        let t = tempfile::tempdir().unwrap();
+        let cache = t.path().join("c.json");
+        let remembered = t.path().join("remembered-codex");
+        let manual = t.path().join("manual-codex");
+        touch(&remembered);
+        touch(&manual);
+        discover::cache_put(&cache, Agent::Codex, &Located { path: remembered.clone(), source: Source::Path });
+        let mut s = Settings::default();
+        s.agents.codex.path = manual.to_string_lossy().to_string();
+        let got = locate_cached(Agent::Codex, &s, Some(&cache)).unwrap();
+        assert_eq!((got.path, got.source), (manual, Source::Custom));
+        // a wrong manual path is not rescued by the cache
+        s.agents.codex.path = t.path().join("missing").to_string_lossy().to_string();
+        assert!(locate_cached(Agent::Codex, &s, Some(&cache)).is_none());
     }
 }

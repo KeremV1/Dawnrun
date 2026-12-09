@@ -6,6 +6,14 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Agents are found in many more places: npm, Scoop and winget folders, Microsoft Store packages, `Program Files`
+  and common program folders on every fixed drive, Homebrew, nvm and fnm. When nothing turns up quickly, a short
+  bounded search runs once.
+- Dawnrun remembers where each agent was found and checks that spot first next time; a path set in Settings
+  still wins.
+
 ### Fixed
 
 - Team role rows: the chosen agent shows its name and the other two their colour dot, so all three

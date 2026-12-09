@@ -12,10 +12,11 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod discover;
 pub mod locate;
 pub mod status;
 
-pub use locate::{custom_path_invalid, find_for, locate, locate_auto, Located, Source};
+pub use locate::{custom_path_invalid, find_for, locate, locate_auto, locate_cached, Located, Source};
 pub use status::{agent_status, AgentStatus};
 
 use std::io::Write;

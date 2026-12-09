@@ -710,7 +710,7 @@ impl Engine<'_> {
         let i = a.idx();
         if !self.resolved[i] {
             self.resolved[i] = true;
-            self.launchers[i] = agents::locate(a, &self.settings).map(|l| Launcher::exe(l.path));
+            self.launchers[i] = agents::locate_cached(a, &self.settings, Some(&self.qp.agent_paths)).map(|l| Launcher::exe(l.path));
         }
         self.launchers[i].clone()
     }
