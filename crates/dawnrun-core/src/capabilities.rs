@@ -123,8 +123,8 @@ pub enum Tier {
 ///
 /// | Tier | Claude / Codex / third-party models in Antigravity | Antigravity's Gemini models |
 /// |---|---|---|
-/// | Strong | `opus`, `sol`, `astra` | `neon`, `argon`, `pro` |
-/// | Balanced | `sonnet`, `terra` | `carbon` and anything unknown |
+/// | Strong | `opus`, `sol`, `astra` | `neon`, `carbon`, `argon`, `pro` |
+/// | Balanced | `sonnet`, `terra` | anything unknown (Gemini 4 has no middle model) |
 /// | Fast | `haiku`, `luna`, `mini`, `nano` | `flash`, `hydrogen`, `lite` |
 pub fn tier_of(agent: Agent, model: &str) -> Tier {
     let m = model.to_lowercase();
@@ -147,7 +147,7 @@ pub fn tier_of(agent: Agent, model: &str) -> Tier {
             if m.starts_with("claude-") || m.starts_with("gpt-") {
                 return family(&has).unwrap_or(Tier::Balanced);
             }
-            if has(&["neon", "argon", "pro"]) {
+            if has(&["neon", "carbon", "argon", "pro"]) {
                 Tier::Strong
             } else if has(&["flash", "hydrogen", "lite"]) {
                 Tier::Fast
@@ -343,7 +343,7 @@ impl Default for Profiles {
         let sol = |e| pick(Agent::Codex, None, e);
         let terra = pick(Agent::Codex, Some("terra"), None);
         let neon = pick(Agent::Antigravity, None, None);
-        let balanced_agy = pick(Agent::Antigravity, Some("carbon"), None);
+        let fast_agy = pick(Agent::Antigravity, Some("hydrogen"), None);
         let h = Some("high");
         let mut m = BTreeMap::new();
         m.insert(Capability::Lead, vec![opus(h), sol(h), neon.clone()]);
@@ -351,7 +351,7 @@ impl Default for Profiles {
         m.insert(Capability::Frontend, vec![sol(None), opus(None), neon.clone()]);
         m.insert(Capability::Backend, vec![opus(None), neon.clone(), sol(None)]);
         for c in [Capability::Testing, Capability::Review, Capability::Docs] {
-            m.insert(c, vec![sonnet.clone(), terra.clone(), balanced_agy.clone()]);
+            m.insert(c, vec![sonnet.clone(), terra.clone(), fast_agy.clone()]);
         }
         m.insert(Capability::Images, vec![sol(None), neon.clone()]);
         m.insert(Capability::AudioVideo, vec![neon.clone()]);
@@ -467,7 +467,7 @@ mod tests {
         ModelLists {
             codex: vec!["gpt-6.2-sol".into(), "gpt-6.2-terra".into(), "gpt-6.2-luna".into(), "gpt-6.1-sol".into()],
             claude: vec!["opus".into(), "sonnet".into(), "haiku".into()],
-            antigravity: vec!["gemini-4-neon".into(), "gemini-4-carbon".into(), "gemini-4-flash".into(), "claude-sonnet-5".into(), "claude-opus-5-5".into()],
+            antigravity: vec!["gemini-4-neon".into(), "gemini-4-carbon".into(), "gemini-4-hydrogen".into(), "claude-sonnet-5".into(), "claude-opus-5-5".into()],
         }
     }
 
@@ -489,7 +489,7 @@ mod tests {
             (Antigravity, "gemini-4-neon-high", Strong),
             (Antigravity, "gemini-4-argon", Strong),
             (Antigravity, "gemini-pro-orchestrator-neon", Strong),
-            (Antigravity, "gemini-4-carbon", Balanced),
+            (Antigravity, "gemini-4-carbon", Strong),
             (Antigravity, "gemini-4-flash", Fast),
             (Antigravity, "gemini-4-hydrogen-low", Fast),
             (Antigravity, "gemini-4-new", Balanced),
@@ -531,7 +531,8 @@ mod tests {
         assert_eq!(agents(Capability::Backend), [Claude, Antigravity, Codex]);
         for cap in [Capability::Testing, Capability::Review, Capability::Docs] {
             assert_eq!(agents(cap), [Claude, Codex, Antigravity]);
-            assert!(p.get(cap).iter().all(|x| x.tier() == Tier::Balanced), "{cap:?}");
+            // the lighter models: Sonnet, Terra and (Gemini 4 has no middle model) Hydrogen
+            assert!(p.get(cap).iter().all(|x| x.tier() != Tier::Strong), "{cap:?}");
         }
         assert_eq!(agents(Capability::Images), [Codex, Antigravity]);
         assert_eq!(agents(Capability::AudioVideo), [Antigravity]);
@@ -587,11 +588,11 @@ mod tests {
         // only Claude: Images lists Codex, Antigravity -> Claude, Strong => opus (newest strong in the list)
         let av = Availability::all_usable().only(&[Agent::Claude]);
         assert_eq!(route(&p, Capability::Images, &av, &m).unwrap(), c(Agent::Claude, Some("opus"), None));
-        // only Antigravity: Testing -> carbon, which is Balanced
+        // only Antigravity: Testing -> its listed fast model, Hydrogen
         let av = Availability::all_usable().only(&[Agent::Antigravity]);
         let r = route(&p, Capability::Testing, &av, &m).unwrap();
-        assert_eq!((r.agent, r.model.as_deref()), (Agent::Antigravity, Some("gemini-4-carbon")));
-        assert_eq!(usable_tier(&r), Tier::Balanced);
+        assert_eq!((r.agent, r.model.as_deref()), (Agent::Antigravity, Some("gemini-4-hydrogen")));
+        assert_eq!(usable_tier(&r), Tier::Fast);
     }
 
     fn usable_tier(p: &Pick) -> Tier {
@@ -625,7 +626,7 @@ mod tests {
         // fast stays fast
         let fast = c(Agent::Claude, Some("haiku"), None);
         assert_eq!(substitute(&fast, &av, &m).unwrap(), c(Agent::Codex, Some("gpt-6.2-luna"), None));
-        assert_eq!(substitute(&fast, &av.without(Agent::Codex), &m).unwrap(), c(Agent::Antigravity, Some("gemini-4-flash"), None));
+        assert_eq!(substitute(&fast, &av.without(Agent::Codex), &m).unwrap(), c(Agent::Antigravity, Some("gemini-4-hydrogen"), None));
         // never the same agent
         assert_eq!(substitute(&strong, &av.only(&[Agent::Claude]), &m), None);
         // an effort not every agent takes is dropped
