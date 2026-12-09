@@ -814,6 +814,91 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
     Ok(statuses)
 }
 
+/// What `agent_action_plan` tells the confirmation layer.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ActionPlanInfo {
+    /// False: nothing to run; `reason` says why ("notInstalled" | "appManaged" | "editorManaged").
+    available: bool,
+    reason: Option<String>,
+    /// English fallback text for `reason`.
+    reason_text: Option<String>,
+    description: String,
+    /// The command as shell text.
+    command: String,
+    /// Opens a terminal window (sign-in) instead of running in the background.
+    visible_terminal: bool,
+    admin: bool,
+    /// Programs the command needs that are not on PATH (`npm`).
+    missing: Vec<String>,
+}
+
+fn action_context(dir: &str, agent: dawnrun_core::queue::Agent) -> Result<dawnrun_core::agents::install::Context, String> {
+    use dawnrun_core::{agents, defaults::Settings};
+    let qp = queue(dir)?;
+    let settings = Settings::load(&qp);
+    let found = agents::locate_cached(agent, &settings, Some(&qp.agent_paths));
+    Ok(agents::install::Context::from_located(found.as_ref()))
+}
+
+/// The command an install / update / sign-in would run, for the confirmation layer. Runs nothing.
+#[tauri::command]
+async fn agent_action_plan(dir: String, agent: dawnrun_core::queue::Agent, action: dawnrun_core::agents::install::Action) -> Result<ActionPlanInfo, String> {
+    use dawnrun_core::agents::install::{self, Spawner};
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = action_context(&dir, agent)?;
+        Ok(match install::try_plan(agent, action, std::env::consts::OS, &ctx) {
+            Ok(p) => ActionPlanInfo {
+                available: true,
+                reason: None,
+                reason_text: None,
+                missing: p.needs.iter().filter(|n| !install::SystemSpawner.has_program(n)).cloned().collect(),
+                description: p.description,
+                command: p.command_line,
+                visible_terminal: p.visible_terminal,
+                admin: p.admin,
+            },
+            Err(u) => ActionPlanInfo { available: false, reason: Some(u.key().into()), reason_text: Some(u.text().into()), description: String::new(), command: String::new(), visible_terminal: false, admin: false, missing: vec![] },
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+static ACTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Runs install / update / sign-in for an agent (the window asked the user first, with `agent_action_plan`).
+/// Returns a run id at once; output arrives as `agent-action-progress` `{ id, line }` events and the end as
+/// `agent-action-done` `{ id, ok, code, reason, message }`. Afterwards the agent status cache and the remembered
+/// program paths are dropped, so the next `agent_status` finds the agent where it is now.
+#[tauri::command]
+async fn agent_action(app: tauri::AppHandle, dir: String, agent: dawnrun_core::queue::Agent, action: dawnrun_core::agents::install::Action) -> Result<u64, String> {
+    use dawnrun_core::agents::install;
+    use tauri::{Emitter, Manager};
+    if demo::enabled() {
+        return Err("demo mode".into());
+    }
+    let ctx = {
+        let dir = dir.clone();
+        tauri::async_runtime::spawn_blocking(move || action_context(&dir, agent)).await.map_err(|e| e.to_string())??
+    };
+    let cache_file = queue(&dir)?.agent_paths;
+    let id = ACTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(move || {
+        let outcome = install::run(agent, action, std::env::consts::OS, &ctx, &install::SystemSpawner, &mut |line| {
+            let _ = app.emit("agent-action-progress", serde_json::json!({ "id": id, "line": line }));
+        });
+        install::forget_found(agent, Some(&cache_file));
+        if let Some(c) = app.try_state::<AgentStatusCache>() {
+            if let Ok(mut slot) = c.0.lock() {
+                *slot = None;
+            }
+        }
+        let _ = app.emit("agent-action-done", serde_json::json!({ "id": id, "ok": outcome.ok, "code": outcome.code, "reason": outcome.reason, "message": outcome.message }));
+    });
+    Ok(id)
+}
+
 /// All settings (Ayarlar), clamped; defaults for whatever the file does not say.
 #[tauri::command]
 fn settings(dir: String) -> Result<dawnrun_core::defaults::Settings, String> {
@@ -1347,7 +1432,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     builder
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, agent_action_plan, agent_action, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }

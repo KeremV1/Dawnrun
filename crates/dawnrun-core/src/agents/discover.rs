@@ -287,6 +287,22 @@ pub fn cache_get(file: &Path, agent: Agent) -> Option<Located> {
     Some(Located { path, source })
 }
 
+/// Forgets the remembered program of `agent` (after an install or update: the next lookup finds it again,
+/// wherever it now is).
+pub fn cache_forget(file: &Path, agent: Agent) {
+    let _guard = WRITE.lock();
+    let mut cache = read(file);
+    if cache.remove(agent.key()).is_none() {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&cache) {
+        let tmp = file.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
 /// Remembers a find (rewrites the file only when something changed). Failures are ignored: the cache is
 /// an optimisation.
 pub fn cache_put(file: &Path, agent: Agent, found: &Located) {
