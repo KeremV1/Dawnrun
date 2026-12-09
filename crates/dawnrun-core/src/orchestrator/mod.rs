@@ -204,6 +204,19 @@ pub struct PreviewEntry {
 pub struct Preview {
     pub lead: Option<PreviewEntry>,
     pub workers: Vec<PreviewEntry>,
+    /// Who would do a task of each kind (the plan's approval view shows it).
+    pub routes: Vec<PreviewRoute>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewRoute {
+    pub capability: Capability,
+    pub pick: Pick,
+    pub tier: crate::capabilities::Tier,
+    /// The pick that was wanted when it cannot be used.
+    pub substituted_from: Option<Pick>,
+    pub by_lead: bool,
 }
 
 fn preview_entry(p: &Pick, av: &crate::capabilities::Availability, models: &crate::capabilities::ModelLists) -> PreviewEntry {
@@ -222,7 +235,18 @@ pub fn preview(o: &Orchestra, av: &crate::capabilities::Availability, models: &c
         Workers::Auto => Vec::new(),
         Workers::List(list) => list.iter().map(|w| preview_entry(&w.pick, av, models)).collect(),
     };
-    Preview { lead, workers }
+    let lead_pick = lead.as_ref().map(|l| l.instead.clone().unwrap_or_else(|| l.pick.clone())).unwrap_or_else(|| Pick::new(Agent::Claude, Some("opus"), None).resolve(models));
+    let layout = routing::Layout::new(&o.workers, lead_pick, models);
+    let ctx = routing::Ctx { profiles, av, models };
+    let routes = Capability::ALL
+        .into_iter()
+        .filter(|c| *c != Capability::Lead)
+        .filter_map(|capability| match routing::assign(capability, &layout, &ctx, &|_| true) {
+            routing::Assign::Run(c) => Some(PreviewRoute { capability, tier: c.pick.tier(), pick: c.pick, substituted_from: c.substituted_from, by_lead: c.by_lead }),
+            routing::Assign::Wait => None,
+        })
+        .collect();
+    Preview { lead, workers, routes }
 }
 
 /// For the manifest: an invalid block reads as "not set" instead of dropping the whole job.
@@ -267,6 +291,10 @@ mod tests {
         assert!(!no_codex.workers[0].usable);
         assert_eq!(no_codex.workers[0].instead.as_ref().map(|p| p.agent), Some(Agent::Claude));
         assert!(no_codex.workers[1].usable);
+        // every kind of work has a route; with Codex off the Terra line is replaced by its stand-in
+        assert_eq!(all.routes.len(), 9);
+        let testing = no_codex.routes.iter().find(|r| r.capability == Capability::Testing).unwrap();
+        assert_ne!(testing.pick.agent, Agent::Codex);
     }
 
     #[test]
