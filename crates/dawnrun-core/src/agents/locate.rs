@@ -259,14 +259,14 @@ pub fn locate_auto_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, pro
     })
 }
 
-/// Everything automatic: remembered find, quick checks, then the bounded wide scan. A new find is
-/// remembered in `cache`.
-pub fn resolve_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, probe_system: bool, cache: Option<&Path>, budget: std::time::Duration) -> Option<Located> {
+/// Everything automatic: remembered find, quick checks, then the bounded wide scan (skipped while a scan
+/// that found nothing is younger than `miss_ttl`). A new find is remembered in `cache`.
+pub fn resolve_in(agent: Agent, roots: &Roots, path_var: Option<&OsStr>, probe_system: bool, cache: Option<&Path>, budget: std::time::Duration, miss_ttl: std::time::Duration) -> Option<Located> {
     if let Some(l) = cache.and_then(|c| discover::cache_get(c, agent)) {
         return Some(l);
     }
     let found = locate_auto_in(agent, roots, path_var, probe_system).or_else(|| {
-        let path = discover::wide_scan(roots, &names_of(agent, roots), budget)?;
+        let path = discover::wide_scan_remembering_misses(roots, &names_of(agent, roots), budget, miss_ttl)?;
         Some(Located { path, source: Source::Installer })
     })?;
     if let Some(c) = cache {
@@ -358,7 +358,7 @@ pub fn locate_auto(agent: Agent) -> Option<Located> {
 
 fn locate_auto_cached(agent: Agent, cache: Option<&Path>) -> Option<Located> {
     let roots = Roots::real()?;
-    resolve_in(agent, &roots, std::env::var_os("PATH").as_deref(), true, cache, discover::SCAN_BUDGET)
+    resolve_in(agent, &roots, std::env::var_os("PATH").as_deref(), true, cache, discover::SCAN_BUDGET, discover::MISS_TTL)
 }
 
 /// The program path for an agent named "codex" | "claude" | "antigravity", honouring the Settings of queue `qp`.
@@ -592,7 +592,7 @@ mod tests {
             touch(&tmp.join(rel));
             assert_eq!(wide(agent, &r).unwrap(), tmp.join(rel));
             // the full lookup reaches it too
-            assert_eq!(resolve_in(agent, &r, None, false, None, BUDGET).unwrap().path, tmp.join(rel));
+            assert_eq!(resolve_in(agent, &r, None, false, None, BUDGET, std::time::Duration::ZERO).unwrap().path, tmp.join(rel));
         }
     }
 
@@ -639,27 +639,27 @@ mod tests {
         let r = win(t.path());
         let cache = t.path().join("data/agent-paths.json");
         // miss: nothing known, nothing remembered
-        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).is_none());
+        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).is_none());
         assert!(!cache.exists());
         // found by the wide scan -> remembered
         let exe = r.drives[1].join("Tools/claude.exe");
         touch(&exe);
-        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap().path, exe);
+        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).unwrap().path, exe);
         assert!(cache.is_file());
         // hit: used first, even though a quick location now has one too
         touch(&r.home.join(".local/bin/claude.exe"));
-        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap().path, exe);
+        assert_eq!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).unwrap().path, exe);
         assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().path, exe);
         assert!(discover::cache_get(&cache, Agent::Codex).is_none());
         // stale: the file is gone -> looked up again and the cache is replaced
         std::fs::remove_file(&exe).unwrap();
         assert!(discover::cache_get(&cache, Agent::Claude).is_none());
-        let got = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap();
+        let got = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).unwrap();
         assert_eq!(got.path, r.home.join(".local/bin/claude.exe"));
         assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().path, got.path);
         // a broken cache file is ignored
         std::fs::write(&cache, "{not json").unwrap();
-        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).is_some());
+        assert!(resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).is_some());
     }
 
     #[test]
@@ -669,8 +669,8 @@ mod tests {
         let cache = t.path().join("c.json");
         touch(&r.home.join(".cursor/extensions/anthropic.claude-code-2.1.1-linux-x64/resources/native-binary/claude"));
         touch(&r.home.join(".local/bin/agy"));
-        let a = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET).unwrap();
-        resolve_in(Agent::Antigravity, &r, None, false, Some(&cache), BUDGET).unwrap();
+        let a = resolve_in(Agent::Claude, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).unwrap();
+        resolve_in(Agent::Antigravity, &r, None, false, Some(&cache), BUDGET, std::time::Duration::ZERO).unwrap();
         assert_eq!(a.source, Source::Editor("Cursor".into()));
         assert_eq!(discover::cache_get(&cache, Agent::Claude).unwrap().source, Source::Editor("Cursor".into()));
         assert_eq!(discover::cache_get(&cache, Agent::Antigravity).unwrap().path, r.home.join(".local/bin/agy"));
@@ -692,5 +692,20 @@ mod tests {
         // a wrong manual path is not rescued by the cache
         s.agents.codex.path = t.path().join("missing").to_string_lossy().to_string();
         assert!(locate_cached(Agent::Codex, &s, Some(&cache)).is_none());
+    }
+
+    #[test]
+    fn a_failed_scan_is_remembered_until_forgotten() {
+        let t = tempfile::tempdir().unwrap();
+        let r = win(t.path());
+        let names = vec!["miss-probe.exe".to_string()];
+        let long = std::time::Duration::from_secs(600);
+        assert!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long).is_none());
+        let exe = t.path().join("D/Tools/probe/miss-probe.exe");
+        touch(&exe);
+        // still within the time a miss is trusted: no new scan
+        assert!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long).is_none());
+        discover::forget_misses();
+        assert_eq!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long), Some(exe));
     }
 }

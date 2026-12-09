@@ -790,6 +790,9 @@ async fn agent_status(dir: String, recheck: bool, cache: tauri::State<'_, AgentS
     let settings = Settings::load(&qp);
     let cache_file = qp.agent_paths.clone();
     let key = Agent::ALL.map(|a| custom_path(a, &settings).to_string());
+    if recheck {
+        agents::discover::forget_misses();
+    }
     if !recheck {
         if let Some((at, k, s)) = cache.0.lock().map_err(|e| e.to_string())?.as_ref() {
             if k == &key && at.elapsed() < AGENT_STATUS_TTL {

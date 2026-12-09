@@ -183,6 +183,35 @@ fn scan_roots(roots: &Roots) -> Vec<(PathBuf, usize)> {
     r
 }
 
+/// How long a scan that found nothing is trusted: an agent that is not installed must not cost a scan on
+/// every quota refresh and job start.
+pub const MISS_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Programs the wide scan last failed to find, and when.
+static MISSES: Mutex<Vec<(Vec<String>, Instant)>> = Mutex::new(Vec::new());
+
+/// Forgets every failed scan (the user asked to check again).
+pub fn forget_misses() {
+    if let Ok(mut m) = MISSES.lock() {
+        m.clear();
+    }
+}
+
+/// The wide scan, skipped while an earlier scan for the same names found nothing less than `ttl` ago.
+pub fn wide_scan_remembering_misses(roots: &Roots, names: &[String], budget: Duration, ttl: Duration) -> Option<PathBuf> {
+    if MISSES.lock().is_ok_and(|m| m.iter().any(|(n, at)| n == names && at.elapsed() < ttl)) {
+        return None;
+    }
+    let found = wide_scan(roots, names, budget);
+    if let Ok(mut m) = MISSES.lock() {
+        m.retain(|(n, _)| n != names);
+        if found.is_none() {
+            m.push((names.to_vec(), Instant::now()));
+        }
+    }
+    found
+}
+
 /// The slow tier: Store packages, then the bounded walk. Gives up after `budget`.
 pub fn wide_scan(roots: &Roots, names: &[String], budget: Duration) -> Option<PathBuf> {
     let deadline = Instant::now() + budget;
