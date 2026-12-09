@@ -846,7 +846,14 @@ fn action_context(dir: &str, agent: dawnrun_core::queue::Agent) -> Result<dawnru
 async fn agent_action_plan(dir: String, agent: dawnrun_core::queue::Agent, action: dawnrun_core::agents::install::Action) -> Result<ActionPlanInfo, String> {
     use dawnrun_core::agents::install::{self, Spawner};
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = action_context(&dir, agent)?;
+        // demo mode plans against an agent that is "installed" on PATH (nothing on this computer is looked at)
+        let ctx = if demo::enabled() {
+            use dawnrun_core::agents::locate::Source;
+            let found = !matches!(action, install::Action::Install);
+            install::Context { path: found.then(|| std::path::PathBuf::from(agent.key())), source: found.then_some(Source::Path) }
+        } else {
+            action_context(&dir, agent)?
+        };
         Ok(match install::try_plan(agent, action, std::env::consts::OS, &ctx) {
             Ok(p) => ActionPlanInfo {
                 available: true,
@@ -897,6 +904,12 @@ async fn agent_action(app: tauri::AppHandle, dir: String, agent: dawnrun_core::q
         let _ = app.emit("agent-action-done", serde_json::json!({ "id": id, "ok": outcome.ok, "code": outcome.code, "reason": outcome.reason, "message": outcome.message }));
     });
     Ok(id)
+}
+
+/// The built-in capability profiles, for "Back to default" in Settings.
+#[tauri::command]
+fn capability_defaults() -> dawnrun_core::capabilities::Profiles {
+    dawnrun_core::capabilities::Profiles::default()
 }
 
 /// All settings (Ayarlar), clamped; defaults for whatever the file does not say.
@@ -1432,7 +1445,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     builder
-        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, agent_action_plan, agent_action, set_fields, refresh_quota, start_queue, stop_queue])
+        .invoke_handler(tauri::generate_handler![ui_language, forced_theme, demo_open, default_dir, snapshot, add_files, reorder, retry_item, job_report, create_job, read_prompt_file, save_prompt, append_prompt, translate_text, suggest_team, default_effort, set_default_effort, settings, save_settings, save_pasted, clear_events, dictate, dictation_info, dictation_download, dictation_start, dictation_stop, dictation_cancel, prompt_preview, open_prompt, add_attachments, remove_attachment, team_templates, save_team_template, delete_team_template, remove_item, open_folder, job_snapshots, snapshot_changes, export_snapshot, restore_snapshot, models, agent_status, agent_action_plan, agent_action, capability_defaults, set_fields, refresh_quota, start_queue, stop_queue])
         .run(tauri::generate_context!())
         .expect("error while running Dawnrun");
 }
