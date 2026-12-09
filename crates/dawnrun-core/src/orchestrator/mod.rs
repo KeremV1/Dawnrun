@@ -38,7 +38,9 @@ pub fn is_orchestrator_name(name: &str) -> bool {
 }
 
 /// A worker count is 1..=8.
-pub const MAX_COUNT: u32 = 8;
+/// At most this many copies of one worker at a time. Evidence (09.12.2026 research): gains from parallel coding
+/// agents flatten at about 3-6 (Claude Code teams "start with 3-5"; Codex caps subagents at 6 by default).
+pub const MAX_COUNT: u32 = 6;
 
 // ---------------------------------------------------------------- configuration
 
@@ -274,7 +276,7 @@ mod tests {
         .unwrap();
         assert_eq!(o.lead, Lead::Pick(Pick::new(Agent::Codex, None, Some("high"))));
         let Workers::List(w) = &o.workers else { panic!() };
-        assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 8));
+        assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 6));
         assert_eq!((w[1].count, w[1].capability), (1, Some(Capability::Testing)));
         // round trip
         assert_eq!(Orchestra::from_json(&serde_json::to_string(&o).unwrap()).unwrap(), o);

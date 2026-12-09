@@ -12,7 +12,8 @@ pub const MARK_PLAN: &str = "DAWNRUN ORCHESTRATOR · PLAN";
 pub const MARK_TASK: &str = "DAWNRUN ORCHESTRATOR · TASK";
 pub const MARK_REVIEW: &str = "DAWNRUN ORCHESTRATOR · REVIEW";
 
-pub const MAX_TASKS: usize = 40;
+/// Merge and review work grows with every task; plans past ~20 tasks stop paying off.
+pub const MAX_TASKS: usize = 20;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -231,6 +232,7 @@ available (several tasks of the same worker may run at the same time):\n"
         s.push_str(&format!("- {} ×{}{}\n", p.who, p.count, if caps.is_empty() { String::new() } else { format!(" — good for: {caps}") }));
     }
     let caps = Capability::ALL.iter().map(|c| c.key()).collect::<Vec<_>>().join(" | ");
+    let slots = pool.iter().map(|p| p.count).sum::<u32>().clamp(1, super::MAX_COUNT);
     s.push_str(&format!(
         "\nRules:\n\
 - Split the goal into tasks. Every task is self-contained: the worker does not see this conversation or the other \
@@ -241,7 +243,12 @@ the graph shallow: as much as possible in parallel.\n\
 - \"capability\" is the kind of work: {caps}. Use review/research only for read-only tasks.\n\
 - \"size\" is \"s\", \"m\" or \"l\" (how long one worker needs). Keep every task finishable in one run.\n\
 - Image generation: at most 6-8 images per task; split a longer series over several tasks and say what must vary as well as what must match.\n\
-- If splitting is not worth it, answer with ONE task.\n\
+- Size the plan to the goal, not to the team. A small goal (one file or one topic) is ONE task; a medium goal is \
+2-4 tasks; a large goal 5-15 tasks, which run a few at a time ({slots} at once). Extra tasks cost quota and review \
+time, and tightly coupled or step-by-step work gets worse when split: split only parts that can really run side by \
+side without touching the same files.\n\
+- Put changes to shared files (registries, routers, settings, lock files, package manifests) into one task of their \
+own, usually last, instead of letting parallel tasks touch them.\n\
 - Optionally add \"test\": a shell command that checks the finished project.\n\n\
 Answer with ONLY one JSON object, no other text:\n\
 {{\"tasks\":[{{\"id\":\"t1\",\"title\":\"…\",\"prompt\":\"…\",\"capability\":\"backend\",\"dependsOn\":[],\"files\":[\"src/a.rs\"],\"size\":\"m\"}}],\"test\":\"…\"}}\n",

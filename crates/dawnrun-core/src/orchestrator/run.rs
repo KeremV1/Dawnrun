@@ -34,7 +34,8 @@ pub const THREAD: &str = "orchestrator";
 pub const MAX_REPAIR_ROUNDS: u32 = 2;
 /// Conflict fixes per task.
 pub const MAX_CONFLICT_ROUNDS: u32 = 2;
-const AUTO_PARALLEL: usize = 4;
+/// Workers at the same time with an automatic pool ("three focused teammates often outperform five scattered ones").
+const AUTO_PARALLEL: usize = 3;
 
 pub type RunFn = Arc<dyn Fn(Agent, &RunSpec) -> RunResult + Send + Sync>;
 pub type LauncherFn = Arc<dyn Fn(&str) -> Option<Launcher> + Send + Sync>;
