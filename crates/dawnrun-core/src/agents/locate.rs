@@ -700,12 +700,14 @@ mod tests {
         let r = win(t.path());
         let names = vec!["miss-probe.exe".to_string()];
         let long = std::time::Duration::from_secs(600);
-        assert!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long).is_none());
+        // its own memory: other tests clear the process-wide one at any time
+        let misses = discover::Misses::new();
+        assert!(misses.scan(&r, &names, BUDGET, long).is_none());
         let exe = t.path().join("D/Tools/probe/miss-probe.exe");
         touch(&exe);
         // still within the time a miss is trusted: no new scan
-        assert!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long).is_none());
-        discover::forget_misses();
-        assert_eq!(discover::wide_scan_remembering_misses(&r, &names, BUDGET, long), Some(exe));
+        assert!(misses.scan(&r, &names, BUDGET, long).is_none());
+        misses.forget();
+        assert_eq!(misses.scan(&r, &names, BUDGET, long), Some(exe));
     }
 }

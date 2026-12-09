@@ -187,29 +187,48 @@ fn scan_roots(roots: &Roots) -> Vec<(PathBuf, usize)> {
 /// every quota refresh and job start.
 pub const MISS_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// Programs the wide scan last failed to find, and when.
-static MISSES: Mutex<Vec<(Vec<String>, Instant)>> = Mutex::new(Vec::new());
+/// Programs the wide scan failed to find, and when.
+#[derive(Default)]
+pub struct Misses(Mutex<Vec<(Vec<String>, Instant)>>);
 
-/// Forgets every failed scan (the user asked to check again).
-pub fn forget_misses() {
-    if let Ok(mut m) = MISSES.lock() {
-        m.clear();
+impl Misses {
+    pub const fn new() -> Misses {
+        Misses(Mutex::new(Vec::new()))
+    }
+
+    pub fn forget(&self) {
+        if let Ok(mut m) = self.0.lock() {
+            m.clear();
+        }
+    }
+
+    /// The wide scan, skipped while an earlier scan for the same names found nothing less than `ttl` ago.
+    pub fn scan(&self, roots: &Roots, names: &[String], budget: Duration, ttl: Duration) -> Option<PathBuf> {
+        if self.0.lock().is_ok_and(|m| m.iter().any(|(n, at)| n == names && at.elapsed() < ttl)) {
+            return None;
+        }
+        let found = wide_scan(roots, names, budget);
+        if let Ok(mut m) = self.0.lock() {
+            m.retain(|(n, _)| n != names);
+            if found.is_none() {
+                m.push((names.to_vec(), Instant::now()));
+            }
+        }
+        found
     }
 }
 
-/// The wide scan, skipped while an earlier scan for the same names found nothing less than `ttl` ago.
+/// The process-wide memory of failed scans.
+static MISSES: Misses = Misses::new();
+
+/// Forgets every failed scan (the user asked to check again, or an agent was just installed).
+pub fn forget_misses() {
+    MISSES.forget();
+}
+
+/// [`Misses::scan`] with the process-wide memory.
 pub fn wide_scan_remembering_misses(roots: &Roots, names: &[String], budget: Duration, ttl: Duration) -> Option<PathBuf> {
-    if MISSES.lock().is_ok_and(|m| m.iter().any(|(n, at)| n == names && at.elapsed() < ttl)) {
-        return None;
-    }
-    let found = wide_scan(roots, names, budget);
-    if let Ok(mut m) = MISSES.lock() {
-        m.retain(|(n, _)| n != names);
-        if found.is_none() {
-            m.push((names.to_vec(), Instant::now()));
-        }
-    }
-    found
+    MISSES.scan(roots, names, budget, ttl)
 }
 
 /// The slow tier: Store packages, then the bounded walk. Gives up after `budget`.
