@@ -265,6 +265,10 @@ fn demo_open() -> Option<DemoOpen> {
 
 #[tauri::command]
 fn default_dir() -> String {
+    // `DAWNRUN_QUEUE_DIR` opens another queue folder (trial runs, development) without touching the usual one
+    if let Some(d) = std::env::var_os("DAWNRUN_QUEUE_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d).to_string_lossy().into_owned();
+    }
     dawnrun_core::paths::default_queue_dir().to_string_lossy().into_owned()
 }
 
