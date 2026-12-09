@@ -686,7 +686,14 @@ function modelChip(it: Item) {
     const cfg = orchOf(it.orchestra);
     const lead = cfg.lead === 'auto' ? t('orch.autoShort') : capModelName(cfg.lead.agent, cfg.lead.model);
     const c = el('span', 'chip orch');
-    c.append(el('i', 'dot orch'), el('span', '', t('orch.chip', { name: lead })));
+    // one model in many copies is a swarm; a mixed pool shows its lead and how many workers it has
+    const pool = cfg.workers === 'auto' ? null : cfg.workers;
+    const label = pool && pool.length === 1 && pool[0].count > 1
+      ? t('orch.chipSwarm', { name: capModelName(pool[0].agent, pool[0].model), n: pool[0].count })
+      : pool && pool.length
+        ? tp('orch.chipPool', pool.reduce((n, w) => n + w.count, 0), { name: lead })
+        : t('orch.chip', { name: lead });
+    c.append(el('i', 'dot orch'), el('span', '', label));
     c.title = [t('orch.name'), `${t('orch.lead')}: ${cfg.lead === 'auto' ? t('orch.autoCaps') : pickName(cfg.lead)}`,
       ...(cfg.workers === 'auto' ? [`${t('orch.workers')}: ${t('orch.autoCaps')}`] : cfg.workers.map((w) => `${pickName(w)} ×${w.count}`))].join('\n');
     return c;
