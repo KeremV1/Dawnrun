@@ -259,6 +259,11 @@ impl Settings {
         s.clamp();
         let mut file = serde_json::Value::Object(read_settings(qp));
         merge(&mut file, &serde_json::to_value(&s).map_err(|e| crate::Error::Busy(e.to_string()))?);
+        // the file keeps only the capability lists the user changed, replaced whole (a list set back to its
+        // default leaves the file, and later versions' defaults reach the rest)
+        if let (serde_json::Value::Object(f), Ok(caps)) = (&mut file, serde_json::to_value(s.capabilities.changed())) {
+            f.insert("capabilities".into(), caps);
+        }
         crate::agents::write_json_atomic(&qp.settings, &file)?;
         Ok(())
     }

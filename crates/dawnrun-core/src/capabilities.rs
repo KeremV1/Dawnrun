@@ -326,7 +326,8 @@ impl Availability {
 
 // ---------------------------------------------------------------- profiles and routing
 
-/// Per capability an ordered list of preferred picks. Serialized as `{"frontend": [{"agent": …}], …}`.
+/// Per capability an ordered list of preferred picks. Serialized as `{"frontend": [{"agent": …}], …}`; the
+/// settings file keeps only [`Profiles::changed`].
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
 pub struct Profiles(pub BTreeMap<Capability, Vec<Pick>>);
@@ -360,6 +361,13 @@ impl Default for Profiles {
 }
 
 impl Profiles {
+    /// Only the capabilities that differ from the defaults (what the settings file keeps), so a later
+    /// version's better defaults still reach every capability the user never changed.
+    pub fn changed(&self) -> BTreeMap<Capability, Vec<Pick>> {
+        let d = Profiles::default();
+        self.0.iter().filter(|(c, list)| d.0.get(c) != Some(*list)).map(|(c, l)| (*c, l.clone())).collect()
+    }
+
     pub fn get(&self, c: Capability) -> &[Pick] {
         self.0.get(&c).map(Vec::as_slice).unwrap_or(&[])
     }
@@ -750,5 +758,15 @@ mod tests {
         assert!(m.antigravity.is_empty());
         let av = Availability::load(&qp, &[]);
         assert_eq!(av.usable_count(), 3);
+    }
+
+    #[test]
+    fn only_changed_capabilities_are_kept() {
+        let mut p = Profiles::default();
+        assert!(p.changed().is_empty());
+        p.0.insert(Capability::Frontend, vec![Pick::new(Agent::Claude, Some("sonnet"), None)]);
+        assert_eq!(p.changed().keys().collect::<Vec<_>>(), vec![&Capability::Frontend]);
+        let back: Profiles = serde_json::from_value(serde_json::to_value(p.changed()).unwrap()).unwrap();
+        assert_eq!(back, p);
     }
 }
