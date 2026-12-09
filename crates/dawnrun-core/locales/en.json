@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "The job used git isolation earlier, but its folder is no longer a git repository.",
   "orchestra.result_plan_failed": "The lead could not make a plan: {detail}",
   "orchestra.result_plan_invalid": "The lead's plan was invalid even after a correction: {error}",
-  "orchestra.result_rejected": "Plan rejected. {reason}"
+  "orchestra.result_rejected": "Plan rejected. {reason}",
+  "report.orchestra": "orchestrator: {done}/{tasks} tasks in {waves} waves"
 }

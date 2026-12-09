@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "İş daha önce git yalıtımı kullandı ama klasörü artık bir git deposu değil.",
   "orchestra.result_plan_failed": "Yönetici plan çıkaramadı: {detail}",
   "orchestra.result_plan_invalid": "Yöneticinin planı düzeltmeden sonra da geçersizdi: {error}",
-  "orchestra.result_rejected": "Plan reddedildi. {reason}"
+  "orchestra.result_rejected": "Plan reddedildi. {reason}",
+  "report.orchestra": "orkestratör: {waves} dalgada {tasks} görevin {done} tanesi"
 }

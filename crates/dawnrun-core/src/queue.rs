@@ -953,6 +953,11 @@ impl Engine<'_> {
                 continue;
             }
             if orchestrator::is_orchestrator(it) {
+                // after a quota stop the job waits for the lane it was shown on (the lead's)
+                let lane = Lane::of(orchestrator_lead_hint(it, &self.settings), None);
+                if self.wait_until[lane.idx()].is_some_and(|t| t > Local::now()) {
+                    continue;
+                }
                 self.start_orchestrator(it, cwd, &cwd_key);
                 return true;
             }
@@ -1380,6 +1385,8 @@ impl Engine<'_> {
             }
         }
         self.members.join_all();
+        // events a job pushed in its last moments (merges, the final report)
+        self.pump_team_events();
         for f in [&self.qp.stop_after, &self.qp.stop_now] {
             let _ = std::fs::remove_file(f);
         }

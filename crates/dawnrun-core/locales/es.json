@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "El trabajo usó aislamiento con git, pero su carpeta ya no es un repositorio git.",
   "orchestra.result_plan_failed": "El líder no pudo hacer un plan: {detail}",
   "orchestra.result_plan_invalid": "El plan del líder fue inválido incluso tras una corrección: {error}",
-  "orchestra.result_rejected": "Plan rechazado. {reason}"
+  "orchestra.result_rejected": "Plan rechazado. {reason}",
+  "report.orchestra": "orquestador: {done}/{tasks} tareas en {waves} oleadas"
 }

@@ -8,6 +8,16 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ### Added
 
+- **Orchestrator** (engine; the window comes later): a job with `agent: orchestrator` is planned by a lead model,
+  split into tasks that run in waves on the right agent for each kind of work (several of the same worker at once
+  for a swarm), merged, tested and reviewed by another agent, with up to two repair rounds. It works with three
+  agents, two, or just one; a task whose agent has no quota left moves to another agent of the same strength.
+- In a git repository every writing task works in its own worktree and the results are merged one by one into the
+  branch `dawnrun/<job id>`, which is left for you; your own branch and folder are never touched. A merge conflict
+  gets a fix task for the lead. Outside git the workers share the folder and own separate files.
+- Optional plan approval: the job pauses after planning until the plan is approved (or rejected).
+- Orchestrator progress shows on the board, the run summary and an `orchestra.json` per job.
+
 - Agents are found in many more places: npm, Scoop and winget folders, Microsoft Store packages, `Program Files`
   and common program folders on every fixed drive, Homebrew, nvm and fnm. When nothing turns up quickly, a short
   bounded search runs once.

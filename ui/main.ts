@@ -17,7 +17,7 @@ type State = 'waiting' | 'running' | 'done' | 'failed';
 interface Item {
   id: string; file: string; title: string; agent: string | null; model: string | null; effort: string | null; cwd: string | null;
   state: State; thread: string | null; runs: number; fails: number; added: string | null; started: string | null; ended: string | null;
-  result: string | null; attachments: string[]; team?: Team | null; handed_from?: string | null;
+  result: string | null; attachments: string[]; team?: Team | null; handed_from?: string | null; orchestra?: unknown | null;
   agentEffective: Agent; activity: string | null; workDir: string;
   tasks: { started: number; done: number; failed: number } | null;
 }

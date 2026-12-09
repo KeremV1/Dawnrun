@@ -57,7 +57,7 @@ pub struct Change {
 
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const NO_GIT: &str = "git is not installed";
-const EXCLUDES: &str = ".dawnrun/\n.git/\nnode_modules/\ntarget/\ndist/\nbuild/\n.next/\n__pycache__/\n*.log\n";
+const EXCLUDES: &str = ".dawnrun/\n.dawnrun-worktrees/\n.git/\nnode_modules/\ntarget/\ndist/\nbuild/\n.next/\n__pycache__/\n*.log\n";
 
 fn git_dir(cwd: &Path) -> PathBuf {
     let dir = cwd.join(".dawnrun").join("snapshots");

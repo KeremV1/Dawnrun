@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "Le travail utilisait l'isolation git, mais son dossier n'est plus un dépôt git.",
   "orchestra.result_plan_failed": "Le chef n'a pas pu établir de plan : {detail}",
   "orchestra.result_plan_invalid": "Le plan du chef était invalide, même après correction : {error}",
-  "orchestra.result_rejected": "Plan rejeté. {reason}"
+  "orchestra.result_rejected": "Plan rejeté. {reason}",
+  "report.orchestra": "orchestrateur : {done}/{tasks} tâches en {waves} vagues"
 }

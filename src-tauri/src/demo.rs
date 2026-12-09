@@ -187,6 +187,7 @@ pub fn report(id: &str) -> dawnrun_core::report::JobReport {
             AgentTotals { agent: "antigravity".into(), runs: 1, secs: 6 * 60, tokens: Tokens { input: 50_000, cached: 300_000, output: 9_000 }, cost_usd: None, five_hour: win(0.0, 2.0), week: win(1.0, 2.0), images: 0 },
         ],
         runs,
+        orchestra: None,
     }
 }
 

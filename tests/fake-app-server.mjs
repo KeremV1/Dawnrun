@@ -22,6 +22,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const notify = (method, params) => out({ method, params });
 const later = (ms, fn) => setTimeout(fn, ms);
 let buf = '', threadId = 'fake-thread-1', turnId = 'fake-turn-1', reqId = 1000;
+let threadCwd = null;  // the cwd the client gave thread/start or thread/resume (a real codex works there)
 
 function onMessage(m) {
   if (record) fs.appendFileSync(record, JSON.stringify(m) + '\n');
@@ -30,11 +31,11 @@ function onMessage(m) {
   const p = m.params || {};
   switch (m.method) {
     case 'initialize': return out({ id: m.id, result: { userAgent: 'fake' } });
-    case 'thread/start': return out({ id: m.id, result: { thread: { id: threadId, path: 'fake.jsonl' } } });
+    case 'thread/start': threadCwd = p.cwd || threadCwd; return out({ id: m.id, result: { thread: { id: threadId, path: 'fake.jsonl' } } });
     case 'thread/name/set': return out({ id: m.id, result: {} });
     case 'thread/resume':
       if (String(p.threadId).startsWith('bogus')) return out({ id: m.id, error: { code: -32600, message: `thread not found: ${p.threadId}` } });
-      threadId = p.threadId;
+      threadId = p.threadId; threadCwd = p.cwd || threadCwd;
       return out({ id: m.id, result: { thread: { id: threadId, path: 'fake.jsonl' } } });
     case 'turn/interrupt':
       out({ id: m.id, result: {} });
@@ -43,7 +44,7 @@ function onMessage(m) {
       out({ id: m.id, result: { turn: { id: turnId, status: 'inProgress' } } });
       notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
       // the orchestrator's lead, workers and reviewer (FAKE_ORCHESTRA): see fake-orchestra.mjs
-      const orch = orchestraReply(p.input?.[0]?.text || '', process.cwd());
+      const orch = orchestraReply(p.input?.[0]?.text || '', p.cwd || threadCwd || process.cwd());
       if (orch) {
         if (orch.quota) {
           later(20, () => notify('error', { threadId, turnId, willRetry: false, error: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } }));

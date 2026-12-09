@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "Der Job nutzte zuvor Git-Isolation, sein Ordner ist aber kein Git-Repository mehr.",
   "orchestra.result_plan_failed": "Die Leitung konnte keinen Plan erstellen: {detail}",
   "orchestra.result_plan_invalid": "Der Plan der Leitung war auch nach einer Korrektur ungültig: {error}",
-  "orchestra.result_rejected": "Plan abgelehnt. {reason}"
+  "orchestra.result_rejected": "Plan abgelehnt. {reason}",
+  "report.orchestra": "Orchestrator: {done}/{tasks} Aufgaben in {waves} Wellen"
 }

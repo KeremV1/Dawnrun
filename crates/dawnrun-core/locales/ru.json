@@ -157,5 +157,6 @@
   "orchestra.result_git_gone": "Задание ранее использовало изоляцию git, но его папка больше не репозиторий git.",
   "orchestra.result_plan_failed": "Руководитель не смог составить план: {detail}",
   "orchestra.result_plan_invalid": "План руководителя оказался неверным и после исправления: {error}",
-  "orchestra.result_rejected": "План отклонён. {reason}"
+  "orchestra.result_rejected": "План отклонён. {reason}",
+  "report.orchestra": "оркестратор: задач {done}/{tasks}, волн {waves}"
 }

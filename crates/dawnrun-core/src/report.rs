@@ -107,6 +107,22 @@ pub struct AgentTotals {
     pub images: u32,
 }
 
+/// What an orchestrator job did, from its `orchestra.json`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OrchestraSummary {
+    pub tasks: u32,
+    pub done: u32,
+    pub failed: u32,
+    pub merged: u32,
+    pub waves: u32,
+    pub repair_rounds: u32,
+    pub branch: Option<String>,
+    pub tests_ok: Option<bool>,
+    pub review_ok: Option<bool>,
+    /// "claude" | "codex" | "antigravity" that ran at least one task.
+    pub agents: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JobReport {
     pub id: String,
@@ -121,6 +137,35 @@ pub struct JobReport {
     pub peak_parallel: u32,
     pub runs: Vec<RunStats>,
     pub totals: Vec<AgentTotals>,
+    /// Orchestrator jobs: the plan's outcome.
+    pub orchestra: Option<OrchestraSummary>,
+}
+
+fn orchestra_summary(qp: &QueuePaths, item: &Item) -> Option<OrchestraSummary> {
+    use crate::orchestrator::schedule::TaskStatus;
+    if !crate::orchestrator::is_orchestrator(item) {
+        return None;
+    }
+    let s = crate::orchestrator::read_state(qp, &item.id)?;
+    let count = |f: &dyn Fn(&crate::orchestrator::state::TaskState) -> bool| s.tasks.iter().filter(|t| f(t)).count() as u32;
+    let mut agents: Vec<String> = Vec::new();
+    for a in s.tasks.iter().filter_map(|t| t.agent.clone()) {
+        if !agents.contains(&a) {
+            agents.push(a);
+        }
+    }
+    Some(OrchestraSummary {
+        tasks: s.tasks.len() as u32,
+        done: count(&|t| t.status == TaskStatus::Done),
+        failed: count(&|t| matches!(t.status, TaskStatus::Failed | TaskStatus::Skipped)),
+        merged: count(&|t| t.merged),
+        waves: s.tasks.iter().map(|t| t.wave + 1).max().unwrap_or(0),
+        repair_rounds: s.repair_rounds,
+        branch: s.branch.clone(),
+        tests_ok: s.test.as_ref().map(|t| t.ok),
+        review_ok: s.review.as_ref().map(|r| r.ok),
+        agents,
+    })
 }
 
 fn parse_local(s: &str) -> Option<DateTime<Utc>> {
@@ -464,6 +509,7 @@ pub fn job_report(qp: &QueuePaths, item: &Item) -> JobReport {
         peak_parallel: peak.max(0) as u32,
         runs,
         totals,
+        orchestra: orchestra_summary(qp, item),
     }
 }
 
@@ -518,6 +564,9 @@ pub fn one_line(r: &JobReport) -> String {
     }
     if r.peak_parallel > 1 {
         parts.push(tf("report.peak", &[("n", &r.peak_parallel.to_string())]));
+    }
+    if let Some(o) = &r.orchestra {
+        parts.push(tf("report.orchestra", &[("done", &o.done.to_string()), ("tasks", &o.tasks.to_string()), ("waves", &o.waves.to_string())]));
     }
     tf("report.summary", &[("title", &r.title), ("parts", &parts.join(" · "))])
 }

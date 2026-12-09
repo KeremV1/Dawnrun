@@ -17,7 +17,7 @@ use super::gitiso::{self, MergeResult, Repo};
 use super::plan::{self, Issue, Plan, TaskPrompt};
 use super::routing::{self, Assign, Choice, Ctx, Layout};
 use super::schedule::{self, Node, Scheduler, TaskStatus};
-use super::state::{self, approval_file, job_dir, plan_file, read_state, OrchestraState, Phase, ReviewState, Store, TaskKind, TaskState, TestState};
+use super::state::{approval_file, job_dir, plan_file, read_state, OrchestraState, Phase, ReviewState, Store, TaskKind, TaskState, TestState};
 use super::{Isolation, Lead, Orchestra};
 use crate::agents::{self, Exit, Launcher, RunResult, RunSpec};
 use crate::capabilities::{route, route_excluding, substitute, Availability, Capability, ModelLists, Pick};
@@ -406,10 +406,7 @@ impl Core {
     fn drive(self: &Arc<Self>, fresh: bool) -> RunResult {
         let lead = self.lead().clone();
         let who_lead = who(&lead);
-        let (isolation, branch) = {
-            let s = self.store.get();
-            (s.isolation.clone(), s.branch.clone())
-        };
+        let branch = self.store.get().branch;
         if fresh {
             self.event(lead.agent, tf("orchestra.event_start", &[("title", self.title()), ("lead", &who_lead), ("how", &match &branch {
                 Some(b) => tf("orchestra.how_git", &[("branch", b)]),
@@ -419,7 +416,6 @@ impl Core {
                 self.event(lead.agent, tf("orchestra.event_dirty", &[("title", self.title())]));
             }
         }
-        let _ = isolation;
         let out = self.drive_inner();
         // worktrees go whatever happened; the result branch (and a conflicted task's branch) stays
         self.cleanup();
@@ -599,7 +595,6 @@ impl Core {
     }
 
     fn launch(self: &Arc<Self>, t: TaskState, choice: Choice, tx: &Sender<TaskRun>, fix: Option<(PathBuf, String, Vec<String>)>) -> std::thread::JoinHandle<()> {
-        let lead_agent = self.lead().agent;
         let pick = choice.pick.clone();
         let task_who = format!("{} ({})", t.id, pick.agent.name());
         let reason = match (&choice.substituted_from, choice.by_lead) {
@@ -624,7 +619,6 @@ impl Core {
         }
         self.event(pick.agent, tf("team.event_started", &[("title", self.title()), ("who", &task_who), ("task", &cut(&t.title, 70))]));
         let (core, tx) = (self.clone(), tx.clone());
-        let _ = lead_agent;
         std::thread::spawn(move || {
             let id = t.id.clone();
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.work(&t, pick.clone(), fix)))
@@ -815,7 +809,7 @@ impl Core {
                                     capability: Some(Capability::Lead),
                                     files: cfiles.clone(),
                                     kind: TaskKind::Conflict,
-                                    wave: wave as u32,
+                                    wave,
                                     prompt: format!("Resolve the merge conflict between the work of task {origin} and the rest, in: {}.", cfiles.join(", ")),
                                     extra,
                                     origin: Some(origin.clone()),
@@ -1157,9 +1151,6 @@ fn kill_tree(child: &mut std::process::Child) {
     }
     let _ = child.kill();
 }
-
-#[allow(dead_code)]
-fn _unused(_: state::TaskKind) {}
 
 #[cfg(test)]
 mod tests {
