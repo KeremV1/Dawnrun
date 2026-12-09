@@ -6,6 +6,17 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Orchestrator rows in the queue say what runs: "Swarm · <model> ×N" for one model in many copies, otherwise the
+  lead and the number of workers.
+
+### Fixed
+
+- A "❌ BLOCKED" line anywhere in an agent's final message counts, not only at the start.
+- A worker that finishes but reports a tool's quota error (HTTP 429, RESOURCE_EXHAUSTED) is treated as out of
+  quota, so image tasks move off Antigravity when its image quota runs out.
+
 ## [0.7.0]
 
 ### Added
