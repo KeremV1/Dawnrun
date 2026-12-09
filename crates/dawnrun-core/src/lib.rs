@@ -11,6 +11,7 @@ pub mod error;
 pub mod i18n;
 pub mod keep_awake;
 pub mod manifest;
+pub mod orchestrator;
 pub mod paths;
 pub mod prompt_meta;
 pub mod queue;

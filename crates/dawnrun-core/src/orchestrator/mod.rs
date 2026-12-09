@@ -1,0 +1,225 @@
+//! The orchestrator: one job (`agent: orchestrator`) that a lead model plans, several workers carry out in
+//! waves, and Dawnrun's own code schedules, isolates (git worktrees), merges, tests and has reviewed.
+//!
+//! - [`Orchestra`] is the job's configuration (lead, worker pool, plan approval, isolation, test command).
+//! - [`plan`] is the lead's JSON plan, its validation and the prompts.
+//! - [`schedule`] is the pure DAG/wave scheduler; [`routing`] picks an agent for a task.
+//! - [`gitiso`] gives every writing task its own git worktree and merges them one by one.
+//! - [`state`] is `orchestra.json`, which the window reads; [`run`] runs a job to the end.
+
+pub mod gitiso;
+pub mod plan;
+pub mod routing;
+pub mod run;
+pub mod schedule;
+pub mod state;
+
+use serde::de::{Deserializer, Error as _};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::capabilities::{Capability, Pick};
+use crate::manifest::Item;
+use crate::queue::Agent;
+
+pub use run::{approve_plan, cleanup_job, reject_plan, run_job, Env};
+pub use state::{read_state, OrchestraState};
+
+/// The `agent:` value of an orchestrator job.
+pub const AGENT_NAME: &str = "orchestrator";
+
+/// The job is an orchestrator job.
+pub fn is_orchestrator(item: &Item) -> bool {
+    item.agent.as_deref().is_some_and(is_orchestrator_name)
+}
+
+pub fn is_orchestrator_name(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(AGENT_NAME)
+}
+
+/// A worker count is 1..=8.
+pub const MAX_COUNT: u32 = 8;
+
+// ---------------------------------------------------------------- configuration
+
+/// Who leads: Dawnrun picks from the "lead" capability, or the user names a pick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Lead {
+    #[default]
+    Auto,
+    Pick(Pick),
+}
+
+/// One line of the worker pool: a pick that may run `count` tasks at the same time (a swarm).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Worker {
+    pub pick: Pick,
+    pub count: u32,
+    /// What this worker is meant for (ranks it first for that capability).
+    pub capability: Option<Capability>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Workers {
+    #[default]
+    Auto,
+    List(Vec<Worker>),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Isolation {
+    #[default]
+    Auto,
+    Shared,
+}
+
+/// The `orchestra` block of a job.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Orchestra {
+    pub lead: Lead,
+    pub workers: Workers,
+    /// Pause after planning until the plan is approved (see [`approve_plan`]).
+    pub approve_plan: bool,
+    pub isolation: Isolation,
+    /// A command that must pass in the finished result (the plan may name one too).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
+}
+
+impl Orchestra {
+    /// Parses and validates a JSON block (unknown agent names are rejected).
+    pub fn from_json(text: &str) -> Result<Orchestra, String> {
+        let mut o: Orchestra = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
+        o.test = o.test.take().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        Ok(o)
+    }
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn pick_of(v: &Value) -> Result<Pick, String> {
+    let name = text(v, "agent").ok_or("a pick needs an agent")?;
+    let agent = Agent::parse(&name).ok_or_else(|| format!("unknown agent \"{name}\""))?;
+    let effort = text(v, "effort").map(|e| e.to_lowercase()).filter(|e| crate::defaults::EFFORTS.contains(&e.as_str()));
+    Ok(Pick { agent, model: text(v, "model"), effort })
+}
+
+pub(crate) fn pick_json(p: &Pick) -> Value {
+    let mut v = json!({"agent": p.agent.key()});
+    if let Some(m) = &p.model {
+        v["model"] = json!(m);
+    }
+    if let Some(e) = &p.effort {
+        v["effort"] = json!(e);
+    }
+    v
+}
+
+impl<'de> Deserialize<'de> for Lead {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Null => Ok(Lead::Auto),
+            Value::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Lead::Auto),
+            v @ Value::Object(_) => pick_of(&v).map(Lead::Pick).map_err(D::Error::custom),
+            _ => Err(D::Error::custom("lead must be \"auto\" or {agent, model, effort}")),
+        }
+    }
+}
+
+impl Serialize for Lead {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Lead::Auto => s.serialize_str("auto"),
+            Lead::Pick(p) => pick_json(p).serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Workers {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Null => Ok(Workers::Auto),
+            Value::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Workers::Auto),
+            Value::Array(items) => {
+                let mut list = Vec::new();
+                for v in &items {
+                    let pick = pick_of(v).map_err(D::Error::custom)?;
+                    let count = v.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_COUNT as u64) as u32;
+                    let capability = match text(v, "capability") {
+                        None => None,
+                        Some(c) => Some(Capability::parse(&c).ok_or_else(|| D::Error::custom(format!("unknown capability \"{c}\"")))?),
+                    };
+                    list.push(Worker { pick, count, capability });
+                }
+                Ok(if list.is_empty() { Workers::Auto } else { Workers::List(list) })
+            }
+            _ => Err(D::Error::custom("workers must be \"auto\" or a list of {agent, model, effort, count, capability}")),
+        }
+    }
+}
+
+impl Serialize for Workers {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Workers::Auto => s.serialize_str("auto"),
+            Workers::List(list) => {
+                let items: Vec<Value> = list
+                    .iter()
+                    .map(|w| {
+                        let mut v = pick_json(&w.pick);
+                        v["count"] = json!(w.count);
+                        if let Some(c) = w.capability {
+                            v["capability"] = json!(c.key());
+                        }
+                        v
+                    })
+                    .collect();
+                items.serialize(s)
+            }
+        }
+    }
+}
+
+/// For the manifest: an invalid block reads as "not set" instead of dropping the whole job.
+pub(crate) fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Orchestra>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.and_then(|v| serde_json::from_value::<Orchestra>(v).ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_auto_words() {
+        let o = Orchestra::from_json("{}").unwrap();
+        assert_eq!(o, Orchestra::default());
+        let o = Orchestra::from_json(r#"{"lead":"auto","workers":"Auto","isolation":"shared","approvePlan":true,"test":"  npm test "}"#).unwrap();
+        assert_eq!((o.isolation, o.approve_plan, o.test.as_deref()), (Isolation::Shared, true, Some("npm test")));
+    }
+
+    #[test]
+    fn workers_and_lead_picks() {
+        let o = Orchestra::from_json(
+            r#"{"lead":{"agent":"codex","effort":"High"},"workers":[{"agent":"agy","model":"carbon","count":20},{"agent":"claude","model":"sonnet","count":0,"capability":"testing"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.lead, Lead::Pick(Pick::new(Agent::Codex, None, Some("high"))));
+        let Workers::List(w) = &o.workers else { panic!() };
+        assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 8));
+        assert_eq!((w[1].count, w[1].capability), (1, Some(Capability::Testing)));
+        // round trip
+        assert_eq!(Orchestra::from_json(&serde_json::to_string(&o).unwrap()).unwrap(), o);
+    }
+
+    #[test]
+    fn unknown_agent_or_capability_is_rejected() {
+        assert!(Orchestra::from_json(r#"{"lead":{"agent":"gemini"}}"#).unwrap_err().contains("unknown agent"));
+        assert!(Orchestra::from_json(r#"{"workers":[{"agent":"claude","capability":"magic"}]}"#).is_err());
+        assert!(Orchestra::from_json(r#"{"workers":[{"count":2}]}"#).is_err());
+        assert!(Orchestra::from_json(r#"{"isolation":"weird"}"#).is_err());
+    }
+}

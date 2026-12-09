@@ -197,7 +197,7 @@ pub struct TeamEvent {
     pub text: String,
 }
 
-fn push_event(qp: &QueuePaths, agent: &str, text: String) {
+pub(crate) fn push_event(qp: &QueuePaths, agent: &str, text: String) {
     // One write per line: parallel teammates (threads here, other jobs' servers elsewhere) append at the same
     // time, and `writeln!` would split a line into several writes that can interleave.
     let mut line = serde_json::to_string(&TeamEvent { agent: agent.to_string(), text }).unwrap_or_default();

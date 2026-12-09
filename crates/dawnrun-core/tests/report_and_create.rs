@@ -22,6 +22,7 @@ fn create_writes_front_matter_and_queues_with_team() {
         effort: Some("medium".into()),
         cwd: Some("C:/x/y".into()),
         team: Some(team),
+        ..Default::default()
     })
     .unwrap();
     let m = manifest::read(&qp);

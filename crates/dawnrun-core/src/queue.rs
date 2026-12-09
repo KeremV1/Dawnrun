@@ -10,6 +10,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use crate::defaults::Settings;
 use crate::i18n::{t, tf};
 use crate::keep_awake::KeepAwake;
 use crate::manifest::{self, Item, State};
+use crate::orchestrator;
 use crate::paths::QueuePaths;
 use crate::prompt_meta;
 use crate::snapshot;
@@ -82,7 +84,7 @@ impl Agent {
     fn supported(item: &Item) -> bool {
         match item.agent.as_deref().map(str::trim) {
             None | Some("") => true,
-            Some(a) => Agent::parse(a).is_some(),
+            Some(a) => Agent::parse(a).is_some() || crate::orchestrator::is_orchestrator_name(a),
         }
     }
 }
@@ -535,6 +537,17 @@ struct Engine<'a> {
     /// Teammates of team jobs: the leads' MCP servers file requests, the engine runs them, so a teammate
     /// keeps working when its lead exits (quota, handover).
     members: team::Members,
+    /// The program of an agent, for the orchestrator's workers (the same lookup the teammates use).
+    launcher_for: orchestrator::run::LauncherFn,
+}
+
+/// The agent whose colour and quota lane an orchestrator job shows: the lead the user named, else the first
+/// pick of the lead capability.
+fn orchestrator_lead_hint(it: &Item, settings: &Settings) -> Agent {
+    match it.orchestra.as_ref().map(|o| &o.lead) {
+        Some(orchestrator::Lead::Pick(p)) => p.agent,
+        _ => settings.capabilities.get(crate::capabilities::Capability::Lead).first().map_or(Agent::Claude, |p| p.agent),
+    }
 }
 
 /// Runs the queue until it ends (nothing left to do) or a stop flag is honoured. Blocking.
@@ -564,12 +577,14 @@ pub fn run_engine(qp: &QueuePaths, opts: EngineOptions) -> std::io::Result<Engin
     requeue_orphan_requests(qp);
     let member_launchers = [opts.codex.clone(), opts.claude.clone(), opts.antigravity.clone()];
     let launcher_qp = qp.clone();
-    let launcher_for: team::LauncherFor = Box::new(move |a: &str| {
+    let launcher_for: orchestrator::run::LauncherFn = Arc::new(move |a: &str| {
         let agent = Agent::parse(a).unwrap_or(Agent::Codex);
         member_launchers[agent.idx()].clone().or_else(|| agents::find_for(agent.key(), &launcher_qp).map(Launcher::exe))
     });
+    let members_launcher = launcher_for.clone();
     let mut e = Engine {
-        members: team::Members::new(qp.clone(), launcher_for),
+        members: team::Members::new(qp.clone(), Box::new(move |a: &str| members_launcher(a))),
+        launcher_for,
         qp,
         parallel: opts.parallel.clamp(1, 5),
         filter: opts.agent,
@@ -724,10 +739,13 @@ impl Engine<'_> {
     // ------------------------------------------------------------ loop
 
     fn matches(&self, it: &Item) -> bool {
-        Agent::supported(it)
-            && self.settings.agent(Agent::of_name(it)).is_some_and(|a| a.enabled)
-            && self.filter.allows(Agent::of(it))
-            && (self.ids.is_empty() || self.ids.contains(&it.id))
+        let agent_ok = if orchestrator::is_orchestrator(it) {
+            // the orchestrator chooses its agents itself: any agent that is on and allowed in this run will do
+            Agent::ALL.into_iter().any(|a| self.settings.agents.get(a).enabled && self.filter.allows(a))
+        } else {
+            Agent::supported(it) && self.settings.agent(Agent::of_name(it)).is_some_and(|a| a.enabled) && self.filter.allows(Agent::of(it))
+        };
+        agent_ok && (self.ids.is_empty() || self.ids.contains(&it.id))
     }
 
     /// Teammate events written by the MCP servers go onto the board in the teammate's colour.
@@ -770,11 +788,13 @@ impl Engine<'_> {
                     .items
                     .iter()
                     .filter(|it| {
-                        it.state == State::Waiting && self.matches(it) && {
-                            let a = Agent::of(it);
-                            !self.blocked(Lane::of(a, it.model.as_deref()))
-                                || self.fallbacks_for(it, a).into_iter().any(|b| !self.blocked(Lane::of(b, None)))
-                        }
+                        it.state == State::Waiting
+                            && self.matches(it)
+                            && (orchestrator::is_orchestrator(it) || {
+                                let a = Agent::of(it);
+                                !self.blocked(Lane::of(a, it.model.as_deref()))
+                                    || self.fallbacks_for(it, a).into_iter().any(|b| !self.blocked(Lane::of(b, None)))
+                            })
                     })
                     .cloned()
                     .collect();
@@ -927,14 +947,18 @@ impl Engine<'_> {
             return false;
         }
         for it in remaining {
-            let a = Agent::of(it);
-            let lane = Lane::of(a, it.model.as_deref());
-            let i = lane.idx();
             let cwd = manifest::work_dir(self.qp, it);
             let cwd_key = cwd.to_string_lossy().to_lowercase();
             if self.active.iter().any(|x| x.cwd == cwd_key) {
                 continue;
             }
+            if orchestrator::is_orchestrator(it) {
+                self.start_orchestrator(it, cwd, &cwd_key);
+                return true;
+            }
+            let a = Agent::of(it);
+            let lane = Lane::of(a, it.model.as_deref());
+            let i = lane.idx();
             let now = Local::now();
             let (own, limits) = self.gate(lane, now);
             // Handover: the job's lane cannot take it (or is below its handover point) and another agent can.
@@ -984,6 +1008,67 @@ impl Engine<'_> {
     }
 
     // ------------------------------------------------------------ starting a job
+
+    /// Starts an orchestrator job: the orchestrator runs on the job's thread and starts the agents itself.
+    fn start_orchestrator(&mut self, it: &Item, cwd: PathBuf, cwd_key: &str) {
+        let _ = std::fs::create_dir_all(&cwd);
+        let a = orchestrator_lead_hint(it, &self.settings);
+        let Some(src) = manifest::item_path(self.qp, it) else {
+            let id = it.id.clone();
+            let _ = manifest::update(self.qp, |m| m.items.retain(|x| x.id != id));
+            return;
+        };
+        let meta = match prompt_meta::read(&src) {
+            Ok(m) => m,
+            Err(e) => {
+                let (id, msg) = (it.id.clone(), tf("queue.prompt_unreadable", &[("error", &e.to_string())]));
+                let _ = manifest::update(self.qp, |m| {
+                    if let Some(x) = m.items.iter_mut().find(|x| x.id == id) {
+                        x.state = State::Failed;
+                        x.result = Some(msg.clone());
+                    }
+                });
+                self.log(Some(a), tf("queue.job_unreadable", &[("title", &it.title), ("error", &e.to_string())]));
+                return;
+            }
+        };
+        let mut goal = meta.prompt.clone();
+        let pdf_prompt = prompt_meta::is_pdf(&src).then_some(src.as_path());
+        let staged = attachments::stage(self.qp, &it.id, &it.attachments, pdf_prompt, &cwd);
+        if !staged.is_empty() {
+            goal.push_str("\n\nAttached files (read them from these paths):\n");
+            for full in staged {
+                goal.push_str(&format!("- {}\n", full.display()));
+            }
+        }
+        let id = it.id.clone();
+        let started = manifest::now_string();
+        let moved = manifest::update(self.qp, |m| {
+            m.items.iter_mut().find(|x| x.id == id).map(|x| {
+                let _ = manifest::move_item_file(self.qp, x, &self.qp.run);
+                x.state = State::Running;
+                x.started = Some(started.clone());
+                x.runs += 1;
+                x.result = None;
+                x.ended = None;
+                x.runs
+            })
+        });
+        let Ok(Some(run_no)) = moved else { return };
+        let mut env = orchestrator::Env::new(self.qp, it, &goal, cwd.clone(), self.launcher_for.clone());
+        env.resume = it.thread.is_some();
+        hide_dawnrun_folder(&cwd);
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::Builder::new().name(format!("dawnrun-job-{}", it.id)).spawn(move || {
+            let _ = tx.send(orchestrator::run_job(env));
+        });
+        let lane = Lane::of(a, None);
+        self.active.push(Active { id: it.id.clone(), agent: a, lane, title: it.title.clone(), cwd: cwd_key.to_string(), rx, handle: handle.ok() });
+        let verb = t(if it.thread.is_some() { "queue.verb_resumed" } else { "queue.verb_started" });
+        let retry = if run_no > 1 { tf("queue.attempt", &[("n", &run_no.to_string())]) } else { String::new() };
+        let name = t("orchestra.name");
+        self.log(Some(a), tf("queue.job_started", &[("title", &it.title), ("verb", &verb), ("model", &name), ("effort", &t("queue.default")), ("extra", &retry)]));
+    }
 
     fn start_job(&mut self, it: &Item, a: Agent, launcher: Launcher, cwd: PathBuf, cwd_key: &str) {
         let _ = std::fs::create_dir_all(&cwd);

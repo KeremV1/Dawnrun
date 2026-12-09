@@ -74,6 +74,9 @@ pub struct Item {
     /// "codex" | "claude": the agent this job was handed over from when that agent's quota ran low.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handed_from: Option<String>,
+    /// Settings of an `agent: orchestrator` job (an invalid block reads as not set).
+    #[serde(default, deserialize_with = "crate::orchestrator::lenient", skip_serializing_if = "Option::is_none")]
+    pub orchestra: Option<crate::orchestrator::Orchestra>,
 }
 
 impl Default for Item {
@@ -97,6 +100,7 @@ impl Default for Item {
             attachments: Vec::new(),
             team: None,
             handed_from: None,
+            orchestra: None,
         }
     }
 }
@@ -113,6 +117,7 @@ impl Item {
             effort: meta.effort.clone(),
             cwd: meta.cwd.clone(),
             added: Some(now_string()),
+            orchestra: meta.orchestra.as_deref().and_then(|j| crate::orchestrator::Orchestra::from_json(j).ok()),
             ..Item::default()
         }
     }
@@ -153,6 +158,9 @@ pub struct ItemPatch {
     /// `null` or no usable role = the job works alone again.
     #[serde(default, deserialize_with = "double_option")]
     pub team: Option<Option<crate::team::Team>>,
+    /// Settings of an orchestrator job; `null` clears them. An invalid block is an error.
+    #[serde(default, deserialize_with = "double_option")]
+    pub orchestra: Option<Option<crate::orchestrator::Orchestra>>,
 }
 
 /// Distinguishes a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -464,6 +472,7 @@ pub struct NewJob {
     pub effort: Option<String>,
     pub cwd: Option<String>,
     pub team: Option<crate::team::Team>,
+    pub orchestra: Option<crate::orchestrator::Orchestra>,
 }
 
 fn file_safe(title: &str) -> String {
@@ -521,6 +530,9 @@ pub fn create(qp: &QueuePaths, job: &NewJob) -> Result<String, Error> {
         let meta = prompt_meta::read(&dest)?;
         let mut it = Item::new(&name, &meta);
         it.team = job.team.clone().filter(|t| !t.usable().is_empty());
+        if crate::orchestrator::is_orchestrator(&it) {
+            it.orchestra = Some(job.orchestra.clone().unwrap_or_default());
+        }
         let id = it.id.clone();
         m.items.push(it);
         Ok(id)
@@ -624,6 +636,9 @@ pub fn set_fields(qp: &QueuePaths, id: &str, patch: ItemPatch) -> Result<(), Err
         }
         if let Some(v) = patch.team {
             it.team = v.filter(|t| !t.usable().is_empty());
+        }
+        if let Some(v) = patch.orchestra {
+            it.orchestra = v;
         }
         Ok(())
     })?

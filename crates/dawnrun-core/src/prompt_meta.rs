@@ -13,6 +13,8 @@ pub struct PromptMeta {
     pub effort: Option<String>,
     pub cwd: Option<String>,
     pub agent: Option<String>,
+    /// The raw JSON of an `orchestra:` front matter line (see [`crate::orchestrator::Orchestra`]).
+    pub orchestra: Option<String>,
     pub prompt: String,
 }
 
@@ -37,6 +39,9 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*#{1,3}\s+(.+?)\s
 /// A prompt file's `agent:` value → "codex" | "claude" | "antigravity". Loose spellings ("Claude Code",
 /// "agy", "Gemini (Antigravity)") are understood; anything else means Codex.
 fn normalize_agent(a: &str) -> &'static str {
+    if a.to_lowercase().contains("orchestr") {
+        return crate::orchestrator::AGENT_NAME;
+    }
     if let Some(x) = crate::queue::Agent::parse(a) {
         return x.key();
     }
@@ -77,7 +82,7 @@ pub fn read(path: &Path) -> std::io::Result<PromptMeta> {
         std::fs::metadata(path)?;
         let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let text = format!("The task is written in the attached PDF \"{name}\". Read the whole PDF first, then do what it asks.");
-        return Ok(PromptMeta { title: stem, model: None, effort: None, cwd: None, agent: None, prompt: text });
+        return Ok(PromptMeta { title: stem, model: None, effort: None, cwd: None, agent: None, orchestra: None, prompt: text });
     }
     let text = if ext_is(path, "docx") {
         crate::docx::to_text(path)?
@@ -98,6 +103,7 @@ pub fn parse(text: &str, file_stem: &str) -> PromptMeta {
     let mut effort: Option<String> = None;
     let mut cwd: Option<String> = None;
     let mut agent: Option<String> = None;
+    let mut orchestra: Option<String> = None;
     let mut prompt = text.to_string();
 
     if let Some(fm) = FRONT.captures(text) {
@@ -115,6 +121,7 @@ pub fn parse(text: &str, file_stem: &str) -> PromptMeta {
                 }
                 "cwd" | "dir" | "folder" | "klasör" | "klasor" | "repo" => cwd = Some(v),
                 "agent" | "ajan" => agent = Some(v.to_lowercase()),
+                "orchestra" | "orkestra" => orchestra = Some(v),
                 "title" | "başlık" | "baslik" => title = Some(v),
                 _ => {}
             }
@@ -160,7 +167,7 @@ pub fn parse(text: &str, file_stem: &str) -> PromptMeta {
 
     agent = agent.map(|a| normalize_agent(&a).to_string());
 
-    PromptMeta { title, model, effort, cwd, agent, prompt }
+    PromptMeta { title, model, effort, cwd, agent, orchestra, prompt }
 }
 
 #[cfg(test)]
