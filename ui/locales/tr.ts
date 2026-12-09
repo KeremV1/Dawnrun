@@ -716,6 +716,7 @@ const tr: Messages = {
   "orch.reviewLine": "{who} incelemesi: {result}",
   "orch.review.ok": "sorun yok",
   "orch.review.failed": "sorun bulundu",
+  "orch.review.skipped": "incelenmedi: hiçbir inceleyici çalışamadı",
   "orch.repairs": "Onarım turu: {n}/2",
   "orch.report.tasks": "{waves} dalgada {done}/{tasks} görev, {merged} birleştirildi",
   "orch.report.tests": "Testler: {result}",

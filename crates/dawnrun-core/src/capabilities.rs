@@ -99,12 +99,16 @@ impl Pick {
     pub fn resolve(&self, models: &ModelLists) -> Pick {
         let Some(m) = self.model.as_deref() else { return self.clone() };
         let list = models.get(self.agent);
-        if list.is_empty() || list.iter().any(|id| id == m) {
+        if list.iter().any(|id| id == m) {
             return self.clone();
         }
         let word = m.to_lowercase();
         match list.iter().find(|id| id.to_lowercase().contains(&word)) {
             Some(id) => Pick { model: Some(id.clone()), ..self.clone() },
+            // Claude takes its family words ("opus", "sonnet") as they are; for Codex and Antigravity a bare
+            // family word ("terra", "hydrogen") that no known model completes is not a model name, so the
+            // agent's own default runs instead of a launch that fails
+            None if self.agent != Agent::Claude && !m.contains(['-', '.']) => Pick { model: None, ..self.clone() },
             None => self.clone(),
         }
     }
@@ -551,8 +555,13 @@ mod tests {
         assert_eq!(c(Agent::Antigravity, Some("carbon"), Some("low")).resolve(&m), c(Agent::Antigravity, Some("gemini-4-carbon"), Some("low")));
         assert_eq!(c(Agent::Claude, Some("sonnet"), None).resolve(&m).model.as_deref(), Some("sonnet"));
         assert_eq!(c(Agent::Codex, None, None).resolve(&m).model, None);
-        assert_eq!(c(Agent::Codex, Some("terra"), None).resolve(&ModelLists::default()).model.as_deref(), Some("terra"));
-        assert_eq!(c(Agent::Codex, Some("zzz"), None).resolve(&m).model.as_deref(), Some("zzz"));
+        // no model list (a new queue) or no match: a bare family word is not a model name, the agent's default runs
+        assert_eq!(c(Agent::Codex, Some("terra"), None).resolve(&ModelLists::default()).model, None);
+        assert_eq!(c(Agent::Antigravity, Some("hydrogen"), None).resolve(&ModelLists::default()).model, None);
+        assert_eq!(c(Agent::Codex, Some("zzz"), None).resolve(&m).model, None);
+        // Claude's family words are real aliases; full ids are kept as they are
+        assert_eq!(c(Agent::Claude, Some("haiku"), None).resolve(&ModelLists::default()).model.as_deref(), Some("haiku"));
+        assert_eq!(c(Agent::Codex, Some("gpt-7-nova"), None).resolve(&m).model.as_deref(), Some("gpt-7-nova"));
     }
 
     #[test]

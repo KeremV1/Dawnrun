@@ -192,6 +192,12 @@ pub fn now_iso() -> String {
 }
 
 /// Shorten text for activity lines: first line, at most `max` chars.
+/// Whether an agent's final message says it was blocked: it starts with "❌ BLOCKED" (any case). A message that
+/// only starts with "❌" ("❌ No blockers, all tests pass") is not a block.
+pub fn says_blocked(message: &str) -> bool {
+    message.trim_start().strip_prefix('❌').is_some_and(|rest| rest.trim_start().to_lowercase().starts_with("blocked"))
+}
+
 pub fn short(text: &str, max: usize) -> String {
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
     if line.chars().count() <= max {

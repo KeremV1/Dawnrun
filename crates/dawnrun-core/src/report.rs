@@ -163,7 +163,7 @@ fn orchestra_summary(qp: &QueuePaths, item: &Item) -> Option<OrchestraSummary> {
         repair_rounds: s.repair_rounds,
         branch: s.branch.clone(),
         tests_ok: s.test.as_ref().map(|t| t.ok),
-        review_ok: s.review.as_ref().map(|r| r.ok),
+        review_ok: s.review.as_ref().filter(|r| !r.skipped).map(|r| r.ok),
         agents,
     })
 }

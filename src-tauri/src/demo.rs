@@ -455,7 +455,7 @@ pub fn orchestra_state(id: &str) -> Option<OrchestraState> {
                 plan: Some(plan),
                 tasks,
                 repair_rounds: 1,
-                review: Some(ReviewState { round: 2, reviewer: Some(Pick::new(Agent::Codex, Some("gpt-6.1-terra"), None)), ok: true, issues: vec![] }),
+                review: Some(ReviewState { round: 2, reviewer: Some(Pick::new(Agent::Codex, Some("gpt-6.1-terra"), None)), skipped: false, ok: true, issues: vec![] }),
                 test: Some(TestState { command: "npm test".into(), ok: true, round: 2, output: "Tests: 112 passed, 112 total".into() }),
                 summary: p("6 görev, 3 dalga; test ve inceleme geçti.", "6 tasks in 3 waves; tests and review pass."),
                 started: Some(ago(75)),

@@ -715,6 +715,7 @@ export const en = {
   "orch.reviewLine": "Review by {who}: {result}",
   "orch.review.ok": "all good",
   "orch.review.failed": "issues found",
+  "orch.review.skipped": "not reviewed: no reviewer could run",
   "orch.repairs": "Repair rounds: {n} of 2",
   "orch.report.tasks": "{done}/{tasks} tasks in {waves} waves, {merged} merged",
   "orch.report.tests": "Tests: {result}",

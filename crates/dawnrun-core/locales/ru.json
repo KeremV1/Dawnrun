@@ -142,6 +142,7 @@
   "orchestra.test_fail": "провалены",
   "orchestra.event_reviewing": "🔎 \"{title}\" · {who} проверяет результат",
   "orchestra.event_review": "🔎 \"{title}\" · проверка {who}: {result}",
+  "orchestra.event_review_skipped": "⚠️ «{title}» · результат не проверен (ни один проверяющий не смог запуститься)",
   "orchestra.review_ok": "всё хорошо",
   "orchestra.review_issues": "найдено проблем: {n}",
   "orchestra.reason_subst": "{from} недоступен, задачу делает {to}",

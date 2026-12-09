@@ -180,7 +180,7 @@ enum Class {
 
 fn classify(r: &RunResult) -> Class {
     match r.exit {
-        Exit::Done if r.last_message.trim_start().starts_with('❌') => Class::Blocked,
+        Exit::Done if r.why == "blocked" || crate::agents::says_blocked(&r.last_message) => Class::Blocked,
         Exit::Done => Class::Done,
         Exit::QuotaLimit => Class::Quota,
         Exit::Stopped => Class::Stopped,
@@ -1004,7 +1004,27 @@ impl Core {
             }
         }
         let avoid = count.iter().max_by_key(|(_, n)| **n).and_then(|(a, _)| Agent::parse(a)).unwrap_or(self.lead().agent);
-        let Some(reviewer) = route_excluding(&profiles, Capability::Review, &av, &models, avoid) else { return Ok(None) };
+        // a reviewer that cannot run or gives no usable answer: once more on another agent, then record the skip
+        let mut av = av;
+        let mut last: Option<Pick> = None;
+        for _ in 0..2 {
+            let Some(reviewer) = route_excluding(&profiles, Capability::Review, &av, &models, avoid) else { break };
+            match self.review_with(&reviewer, &st, round)? {
+                Some(rv) => return Ok(Some(rv)),
+                None => {
+                    av = av.without(reviewer.agent);
+                    last = Some(reviewer);
+                }
+            }
+        }
+        self.store.update(|s| s.review = Some(ReviewState { round, reviewer: last.clone(), ok: false, issues: Vec::new(), skipped: true }));
+        self.event(last.as_ref().map_or(self.lead().agent, |p| p.agent), tf("orchestra.event_review_skipped", &[("title", self.title())]));
+        Ok(None)
+    }
+
+    /// One reviewer's verdict (two tries for a usable answer); None when it could not run or answer usably.
+    fn review_with(&self, reviewer: &Pick, st: &OrchestraState, round: u32) -> Result<Option<plan::Review>, RunResult> {
+        let reviewer = reviewer.clone();
         let summary: String = st
             .tasks
             .iter()
@@ -1027,7 +1047,7 @@ impl Core {
             match plan::parse_review(&r.last_message) {
                 Ok(rv) => {
                     let n = rv.issues.len();
-                    self.store.update(|s| s.review = Some(ReviewState { round, reviewer: Some(reviewer.clone()), ok: rv.ok, issues: rv.issues.iter().map(|i| i.title.clone()).collect() }));
+                    self.store.update(|s| s.review = Some(ReviewState { round, reviewer: Some(reviewer.clone()), ok: rv.ok, issues: rv.issues.iter().map(|i| i.title.clone()).collect(), skipped: false }));
                     let result = if rv.ok { tf("orchestra.review_ok", &[]) } else { tf("orchestra.review_issues", &[("n", &n.to_string())]) };
                     self.event(reviewer.agent, tf("orchestra.event_review", &[("title", self.title()), ("who", &who(&reviewer)), ("result", &result)]));
                     return Ok(Some(rv));
@@ -1199,6 +1219,9 @@ mod tests {
         let r = |exit, text: &str, why: &str| RunResult { exit, thread: None, last_message: text.into(), why: why.into(), resets_at: None };
         assert_eq!(classify(&r(Exit::Done, "ok", "")), Class::Done);
         assert_eq!(classify(&r(Exit::Done, "❌ BLOCKED: x", "")), Class::Blocked);
+        // "❌" alone is not a block: a worker that reports "no blockers" is done
+        assert_eq!(classify(&r(Exit::Done, "❌ No blocker. All 4 tests pass.", "")), Class::Done);
+        assert_eq!(classify(&r(Exit::Done, "❌ blocked - the API key is missing", "")), Class::Blocked);
         assert_eq!(classify(&r(Exit::QuotaLimit, "", "")), Class::Quota);
         assert_eq!(classify(&r(Exit::BadArgs, "", "missing")), Class::Unavailable);
         assert_eq!(classify(&r(Exit::Failed, "", "")), Class::Failed);

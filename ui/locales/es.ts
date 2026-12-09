@@ -716,6 +716,7 @@ const es: Locale = {
   "orch.reviewLine": "Revisión de {who}: {result}",
   "orch.review.ok": "todo bien",
   "orch.review.failed": "se encontraron problemas",
+  "orch.review.skipped": "sin revisar: ningún revisor pudo ejecutarse",
   "orch.repairs": "Rondas de reparación: {n} de 2",
   "orch.report.tasks": "{done}/{tasks} tareas en {waves} oleadas, {merged} fusionadas",
   "orch.report.tests": "Pruebas: {result}",

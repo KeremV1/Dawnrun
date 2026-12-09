@@ -142,6 +142,7 @@
   "orchestra.test_fail": "fail",
   "orchestra.event_reviewing": "🔎 \"{title}\" · {who} reviews the result",
   "orchestra.event_review": "🔎 \"{title}\" · review by {who}: {result}",
+  "orchestra.event_review_skipped": "⚠️ \"{title}\" · the result could not be reviewed (no reviewer could run)",
   "orchestra.review_ok": "all good",
   "orchestra.review_issues": "{n} issues found",
   "orchestra.reason_subst": "{from} was not available, {to} does it",

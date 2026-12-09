@@ -15,6 +15,15 @@ use std::process::{Command, Output, Stdio};
 /// The folder (inside the repository) the worktrees live in.
 pub const WORKTREES: &str = ".dawnrun-worktrees";
 pub const INTEGRATION: &str = "_integration";
+/// Build and test leftovers left out of a task's commit, as git pathspecs (unless the repository tracks them,
+/// they would show up as the worker's work: bytecode after running Python tests, installed packages).
+const JUNK: &[&str] = &[
+    ":(exclude,glob)**/__pycache__/**",
+    ":(exclude,glob)**/*.pyc",
+    ":(exclude,glob)**/node_modules/**",
+    ":(exclude,glob)**/.pytest_cache/**",
+    ":(exclude,glob)**/.DS_Store",
+];
 
 fn run(dir: &Path, ident: &[String], args: &[&str]) -> std::io::Result<Output> {
     let mut c = Command::new("git");
@@ -161,8 +170,12 @@ impl Repo {
 
     /// Commits everything in a worktree. Ok(true) when there was something to commit.
     pub fn commit_all(&self, dir: &Path, msg: &str) -> Result<bool, String> {
-        self.git(dir, &["add", "-A"])?;
-        if self.git(dir, &["status", "--porcelain"])?.is_empty() {
+        // build and test leftovers a worker leaves behind (bytecode, installed packages) are not its work
+        let mut args = vec!["add", "-A", "--", "."];
+        args.extend_from_slice(JUNK);
+        self.git(dir, &args)?;
+        // nothing staged: `diff --cached --quiet` exits 0
+        if self.git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
             return Ok(false);
         }
         self.git(dir, &["commit", "-q", "--no-verify", "-m", msg])?;
@@ -298,6 +311,23 @@ mod tests {
     /// A file's text with Windows line endings (git's autocrlf) turned into plain ones.
     pub fn read_lf(p: &Path) -> String {
         std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn commits_leave_build_leftovers_out() {
+        let Some((_tmp, dir)) = temp_repo() else { return };
+        let r = detect(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("calc/__pycache__")).unwrap();
+        std::fs::write(dir.join("calc/__pycache__/sub.cpython-313.pyc"), "x").unwrap();
+        // only leftovers: nothing to commit
+        assert_eq!(r.commit_all(&dir, "leftovers"), Ok(false));
+        std::fs::write(dir.join("calc/sub.py"), "def sub(a, b):
+    return a - b
+").unwrap();
+        assert_eq!(r.commit_all(&dir, "sub"), Ok(true));
+        let files = git(&dir, &[], &["ls-files"]).unwrap();
+        assert!(files.contains("calc/sub.py"), "{files}");
+        assert!(!files.contains("__pycache__"), "{files}");
     }
 
     #[test]

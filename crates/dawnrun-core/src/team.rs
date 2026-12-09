@@ -695,12 +695,13 @@ fn run_role(ctx: &Context, role: &Role, args: &Value) -> (String, bool) {
     }
     let last = res.last_message.trim().to_string();
     let flat = crate::agents::short(&last, 90);
-    let ok = res.exit == Exit::Done && !last.starts_with('❌');
+    let blocked = crate::agents::says_blocked(&last);
+    let ok = res.exit == Exit::Done && !blocked;
     if res.exit != Exit::Stopped {
         bump_tasks(qp, &ctx.job_id, |c| if ok { c.done += 1 } else { c.failed += 1 });
     }
     match res.exit {
-        Exit::Done if last.starts_with('❌') => {
+        Exit::Done if blocked => {
             push_event(qp, agent, tf("team.event_blocked", &[("title", &ctx.job_title), ("who", &who), ("detail", &flat)]));
             (format!("{who} could not finish:\n{last}"), false)
         }

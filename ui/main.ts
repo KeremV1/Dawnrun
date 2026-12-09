@@ -1757,7 +1757,7 @@ interface OrchPlanTask { id: string; title: string; prompt: string; capability: 
 interface OrchPlan { tasks: OrchPlanTask[]; test?: string | null }
 interface OrchState {
   jobId: string; title: string; phase: PhaseName; lead: PreviewPick | null; isolation: string; branch: string | null; plan: OrchPlan | null;
-  tasks: OrchTask[]; repairRounds: number; review: { round: number; reviewer: PreviewPick | null; ok: boolean; issues: string[] } | null;
+  tasks: OrchTask[]; repairRounds: number; review: { round: number; reviewer: PreviewPick | null; ok: boolean; issues: string[]; skipped?: boolean } | null;
   test: { command: string; ok: boolean; round: number; output: string } | null; summary: string; error: string | null; note: string | null;
 }
 const PHASE_LIVE: PhaseName[] = ['planning', 'running', 'verifying'];
@@ -1856,7 +1856,8 @@ function paintOrchRun(sec: HTMLElement, it: Item, st: OrchState | null) {
     }
     if (st.review) {
       const rv = st.review;
-      v.append(el('div', `vline ${rv.ok ? 'ok' : 'bad'}`, `${rv.ok ? '✓' : '✕'} ${t('orch.reviewLine', { who: rv.reviewer ? pickName(rv.reviewer) : '—', result: rv.ok ? t('orch.review.ok') : tp('orch.review.issues', rv.issues.length) })}`));
+      if (rv.skipped) v.append(el('div', 'vline bad', `– ${t('orch.review.skipped')}`));
+      else v.append(el('div', `vline ${rv.ok ? 'ok' : 'bad'}`, `${rv.ok ? '✓' : '✕'} ${t('orch.reviewLine', { who: rv.reviewer ? pickName(rv.reviewer) : '—', result: rv.ok ? t('orch.review.ok') : tp('orch.review.issues', rv.issues.length) })}`));
       if (!rv.ok && rv.issues.length) { const ul = el('ul', 'agent-sum-list'); for (const i of rv.issues) ul.append(el('li', '', i)); v.append(ul); }
     }
     if (st.repairRounds) v.append(el('div', 'vline muted', t('orch.repairs', { n: st.repairRounds })));

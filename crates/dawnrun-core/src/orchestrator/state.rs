@@ -99,6 +99,8 @@ pub struct ReviewState {
     pub reviewer: Option<Pick>,
     pub ok: bool,
     pub issues: Vec<String>,
+    /// No reviewer could be run or none gave a usable answer: the result was not reviewed.
+    pub skipped: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

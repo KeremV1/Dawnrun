@@ -716,6 +716,7 @@ const ptBR: Locale = {
   "orch.reviewLine": "Revisão por {who}: {result}",
   "orch.review.ok": "tudo certo",
   "orch.review.failed": "problemas encontrados",
+  "orch.review.skipped": "não revisado: nenhum revisor conseguiu rodar",
   "orch.repairs": "Rodadas de reparo: {n} de 2",
   "orch.report.tasks": "{done}/{tasks} tarefas em {waves} ondas, {merged} mescladas",
   "orch.report.tests": "Testes: {result}",

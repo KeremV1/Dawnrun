@@ -1243,7 +1243,7 @@ impl Engine<'_> {
 
     fn complete(&mut self, job: Active, res: RunResult) {
         let flat = collapse(&res.last_message);
-        let blocked = res.last_message.trim_start().starts_with('❌');
+        let blocked = res.why == "blocked" || agents::says_blocked(&res.last_message);
         let max_fails = self.max_fails;
         let qp = self.qp;
         let ended = manifest::now_string();

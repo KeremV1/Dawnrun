@@ -764,6 +764,7 @@ const ru: Locale = {
   "orch.reviewLine": "Ревью ({who}): {result}",
   "orch.review.ok": "всё в порядке",
   "orch.review.failed": "найдены замечания",
+  "orch.review.skipped": "не проверено: ни один проверяющий не смог запуститься",
   "orch.repairs": "Раундов исправления: {n} из 2",
   "orch.report.tasks": "{done}/{tasks} задач в {waves} волнах, влито: {merged}",
   "orch.report.tests": "Тесты: {result}",

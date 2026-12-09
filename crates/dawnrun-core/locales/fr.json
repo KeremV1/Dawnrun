@@ -142,6 +142,7 @@
   "orchestra.test_fail": "échouent",
   "orchestra.event_reviewing": "🔎 \"{title}\" · {who} relit le résultat",
   "orchestra.event_review": "🔎 \"{title}\" · relecture par {who} : {result}",
+  "orchestra.event_review_skipped": "⚠️ « {title} » · le résultat n’a pas pu être relu (aucun relecteur n’a pu tourner)",
   "orchestra.review_ok": "tout est bon",
   "orchestra.review_issues": "{n} problèmes trouvés",
   "orchestra.reason_subst": "{from} n'était pas disponible, {to} s'en charge",
