@@ -8,6 +8,7 @@
 // spawned by the `interrupt` scenario (to prove the whole process tree is killed).
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
+import { orchestraReply } from './fake-orchestra.mjs';
 
 const argv = process.argv.slice(2);
 // Free status commands (no model): `--version`, `auth status` (FAKE_LOGGED_IN=0 -> signed out, exit 1; FAKE_PLAN=none -> no paid plan, default max).
@@ -71,6 +72,14 @@ if (pi >= 0 && argv[pi + 1] === '.') {         // probe
     // "handoff": the first lead hands the job over; the agent that takes it over just finishes it
     if (scenario === 'handoff' && /DAWNRUN HANDOVER/.test(input)) scenario = 'happy';
     const block = (b) => out({ type: 'assistant', message: { content: [b] } });
+    // the orchestrator's lead, workers and reviewer (FAKE_ORCHESTRA): see fake-orchestra.mjs
+    const orch = orchestraReply(input, process.cwd());
+    if (orch) {
+      if (orch.quota) { later(20, () => { result({ is_error: true, result: "You've hit your session limit · resets 3:45pm" }); process.exit(1); }); return; }
+      later(30, () => block({ type: 'text', text: orch.text }));
+      later(50, () => { result({ result: orch.text }); process.exit(0); });
+      return;
+    }
     if (scenario === 'happy') {
       later(20, () => out(limitEvent()));
       later(40, () => block({ type: 'thinking', thinking: '...' }));

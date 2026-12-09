@@ -5,6 +5,7 @@
 // Thread ids starting with "bogus" fail thread/resume.
 // FAKE_RECORD=<file> appends every message received from the client as one JSON line.
 import fs from 'node:fs';
+import { orchestraReply } from './fake-orchestra.mjs';
 
 // Free status commands (no model): `--version`, `login status` (FAKE_LOGGED_IN=0 -> signed out, exit 1).
 {
@@ -41,6 +42,18 @@ function onMessage(m) {
     case 'turn/start': {
       out({ id: m.id, result: { turn: { id: turnId, status: 'inProgress' } } });
       notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress' } });
+      // the orchestrator's lead, workers and reviewer (FAKE_ORCHESTRA): see fake-orchestra.mjs
+      const orch = orchestraReply(p.input?.[0]?.text || '', process.cwd());
+      if (orch) {
+        if (orch.quota) {
+          later(20, () => notify('error', { threadId, turnId, willRetry: false, error: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } }));
+          later(40, () => notify('turn/completed', { threadId, turn: { id: turnId, status: 'failed', error: { message: "You've hit your usage limit." } } }));
+        } else {
+          later(30, () => notify('item/completed', { threadId, item: { type: 'agentMessage', text: orch.text } }));
+          later(50, () => notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed', error: null } }));
+        }
+        return;
+      }
       const scenario = pickScenario(p.input?.[0]?.text || '');
       return run(scenario);
     }

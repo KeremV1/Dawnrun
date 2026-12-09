@@ -7,6 +7,7 @@
 // FAKE_RECORD=<file> appends {argv, stdin, cwd, mcp?, settings?} as one JSON line (run mode only).
 import fs from 'node:fs';
 import path from 'node:path';
+import { orchestraReply } from './fake-orchestra.mjs';
 
 const argv = process.argv.slice(2);
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -72,6 +73,13 @@ process.stdin.on('end', () => {
   if (scenario === 'NORESULT') return process.exit(1);
   out({ event: 'init', conversation_id: id, init: { model: flag('--model') || 'gemini-4-neon-high', cwd: process.cwd(), tools: ['run_command'], permission_mode: 'request-review' } });
   const step = (o) => out({ event: 'step_update', step_update: { conversation_id: id, ...o } });
+  // the orchestrator's lead, workers and reviewer (FAKE_ORCHESTRA): see fake-orchestra.mjs
+  const orch = orchestraReply(text, process.cwd());
+  if (orch) {
+    if (orch.quota) later(20, () => { resultEvt({ status: 'ERROR', error: '5-hour usage limit reached', finished_reason: 'error' }); later(20, () => process.exit(1)); });
+    else later(30, () => { resultEvt({ status: 'SUCCESS', response: orch.text }); later(20, () => process.exit(0)); });
+    return;
+  }
   if (scenario === 'HANG') { setInterval(() => {}, 1000); return; }
   if (scenario === 'QUOTA') {
     later(20, () => { resultEvt({ status: 'ERROR', error: '5-hour usage limit reached', finished_reason: 'error' }); later(20, () => process.exit(1)); });
