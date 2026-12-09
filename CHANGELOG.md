@@ -13,6 +13,15 @@ All notable changes to Dawnrun are listed here. The format follows
   bounded search runs once.
 - Dawnrun remembers where each agent was found and checks that spot first next time; a path set in Settings
   still wins.
+- Settings has a new **Capabilities** tab: for each kind of work (lead, architecture, frontend, backend, testing,
+  review, images, audio and video, research, docs) an ordered list of preferred agent, model and effort, with
+  reorder, add, remove and "Back to default". Choices on an agent that is off or not ready show faded.
+- **Install, Update and Sign in** buttons on the agent cards (first-run dialog and Settings → Agents). Each one
+  first shows what it will run, as an exact command, and runs only after you confirm; progress shows on the card
+  with the output one click away. A Store or editor copy is not updated by Dawnrun; the card says who does.
+- A **welcome screen** for new users (what Dawnrun does, the three agents with their buttons) and a short
+  getting-started guide: a checklist and the empty-queue hints stay until you have created, started and finished a
+  first job. Settings → General → "Show the guide again" brings both back. Existing users never see them.
 
 ### Fixed
 
