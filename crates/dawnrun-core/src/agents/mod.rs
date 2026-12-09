@@ -192,10 +192,20 @@ pub fn now_iso() -> String {
 }
 
 /// Shorten text for activity lines: first line, at most `max` chars.
-/// Whether an agent's final message says it was blocked: it starts with "❌ BLOCKED" (any case). A message that
-/// only starts with "❌" ("❌ No blockers, all tests pass") is not a block.
+/// Whether an agent's final message says it was blocked: a line of it starts with "❌ BLOCKED" (any case; agents
+/// do not always put it first). A message that only starts with "❌" ("❌ No blockers, all tests pass") is not a
+/// block.
 pub fn says_blocked(message: &str) -> bool {
-    message.trim_start().strip_prefix('❌').is_some_and(|rest| rest.trim_start().to_lowercase().starts_with("blocked"))
+    message.lines().any(|l| l.trim_start().strip_prefix('❌').is_some_and(|rest| rest.trim_start().to_lowercase().starts_with("blocked")))
+}
+
+/// Whether a message reports a usage limit: an agent can finish "successfully" and only say in its answer that a
+/// tool hit a quota (Antigravity's image generation does, with HTTP 429 RESOURCE_EXHAUSTED).
+pub fn mentions_quota(message: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)RESOURCE_EXHAUSTED|exhausted your capacity|429|usage limit|rate.?limit|quota (is |was )?(exhausted|reached|exceeded)").unwrap()
+    });
+    RE.is_match(message)
 }
 
 pub fn short(text: &str, max: usize) -> String {

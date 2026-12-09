@@ -180,6 +180,8 @@ enum Class {
 
 fn classify(r: &RunResult) -> Class {
     match r.exit {
+        // a worker that stopped because a tool ran out of quota is a quota stop, so the task can move on
+        Exit::Done if crate::agents::says_blocked(&r.last_message) && crate::agents::mentions_quota(&r.last_message) => Class::Quota,
         Exit::Done if r.why == "blocked" || crate::agents::says_blocked(&r.last_message) => Class::Blocked,
         Exit::Done => Class::Done,
         Exit::QuotaLimit => Class::Quota,
@@ -1222,6 +1224,12 @@ mod tests {
         // "❌" alone is not a block: a worker that reports "no blockers" is done
         assert_eq!(classify(&r(Exit::Done, "❌ No blocker. All 4 tests pass.", "")), Class::Done);
         assert_eq!(classify(&r(Exit::Done, "❌ blocked - the API key is missing", "")), Class::Blocked);
+        // the block can come after a first paragraph; a tool's quota error makes it a quota stop
+        assert_eq!(classify(&r(Exit::Done, "I started the images.
+
+❌ BLOCKED: the build needs a key.", "")), Class::Blocked);
+        assert_eq!(classify(&r(Exit::Done, "Launched the images.
+❌ BLOCKED: Image generation quota is exhausted (RESOURCE_EXHAUSTED, HTTP 429).", "")), Class::Quota);
         assert_eq!(classify(&r(Exit::QuotaLimit, "", "")), Class::Quota);
         assert_eq!(classify(&r(Exit::BadArgs, "", "missing")), Class::Unavailable);
         assert_eq!(classify(&r(Exit::Failed, "", "")), Class::Failed);
