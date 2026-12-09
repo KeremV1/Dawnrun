@@ -511,7 +511,7 @@ pub(crate) fn slug(s: &str) -> String {
     if out.is_empty() { "rol".into() } else { out }
 }
 
-fn limits_of(qp: &QueuePaths, lane: Lane) -> Option<Limits> {
+pub(crate) fn limits_of(qp: &QueuePaths, lane: Lane) -> Option<Limits> {
     serde_json::from_str(std::fs::read_to_string(lane.limits_file(qp)).ok()?.trim_start_matches('\u{feff}')).ok()
 }
 

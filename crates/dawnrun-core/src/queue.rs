@@ -391,7 +391,7 @@ pub fn engine_running(qp: &QueuePaths) -> bool {
 const GRACE: i64 = 60;
 
 #[derive(Debug, PartialEq)]
-enum Decision {
+pub(crate) enum Decision {
     Go,
     /// Wait until this time (primary reset + 60 s).
     Wait(DateTime<Local>),
@@ -406,7 +406,7 @@ fn from_unix(s: i64) -> Option<DateTime<Local>> {
 /// `threshold`: wait while this much (%) or less of the 5-hour window is left; `weekly_stop`: stop the
 /// agent while this much (%) or less of the weekly quota is left.
 /// Percent of the 5-hour window left; a reset time that has passed means full again, even if the reading is old.
-fn left_5h(l: &Limits, now: DateTime<Local>) -> f64 {
+pub(crate) fn left_5h(l: &Limits, now: DateTime<Local>) -> f64 {
     let target = l.primary_resets_at.and_then(from_unix).map(|t| t + chrono::Duration::seconds(GRACE));
     match target {
         Some(t) if now >= t => 100.0,
@@ -414,19 +414,25 @@ fn left_5h(l: &Limits, now: DateTime<Local>) -> f64 {
     }
 }
 
-fn decide(l: Option<&Limits>, threshold: f64, weekly_stop: f64, now: DateTime<Local>) -> Decision {
+/// Percent of the weekly quota left (100 when unreported or already reset).
+pub(crate) fn left_weekly(l: &Limits, now: DateTime<Local>) -> f64 {
+    let reset = l.weekly_resets_at.and_then(from_unix);
+    match l.weekly_used {
+        Some(u) => match reset {
+            Some(r) if now >= r + chrono::Duration::seconds(GRACE) => 100.0,
+            _ => 100.0 - u,
+        },
+        None => 100.0,
+    }
+}
+
+pub(crate) fn decide(l: Option<&Limits>, threshold: f64, weekly_stop: f64, now: DateTime<Local>) -> Decision {
     let Some(l) = l else { return Decision::Go };
     let grace = chrono::Duration::seconds(GRACE);
     let primary_target = l.primary_resets_at.and_then(from_unix).map(|t| t + grace);
     let primary_left = left_5h(l, now);
     let weekly_reset = l.weekly_resets_at.and_then(from_unix);
-    let weekly_left = match l.weekly_used {
-        Some(u) => match weekly_reset {
-            Some(r) if now >= r + grace => 100.0,
-            _ => 100.0 - u,
-        },
-        None => 100.0,
-    };
+    let weekly_left = left_weekly(l, now);
     if weekly_left <= weekly_stop {
         return Decision::Stop(weekly_reset);
     }
@@ -1301,7 +1307,7 @@ impl Engine<'_> {
 
 /// The agents a job of `from` may move to, in order: `fallback_order` first (unknown names and `from` skipped),
 /// then the remaining agents in [`Agent::ALL`] order.
-fn handover_order(fallback_order: &[String], from: Agent) -> Vec<Agent> {
+pub(crate) fn handover_order(fallback_order: &[String], from: Agent) -> Vec<Agent> {
     let mut out: Vec<Agent> = Vec::new();
     for b in fallback_order.iter().filter_map(|n| Agent::parse(n)).chain(Agent::ALL) {
         if b != from && !out.contains(&b) {

@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod attachments;
+pub mod capabilities;
 pub mod defaults;
 #[cfg(target_os = "linux")]
 pub mod dictation;

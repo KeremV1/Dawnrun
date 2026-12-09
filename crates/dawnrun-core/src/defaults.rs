@@ -16,7 +16,7 @@ use crate::queue::Agent;
 pub const DEFAULT_EFFORT: &str = "medium";
 pub const CLAUDE_DEFAULT_MODEL: &str = "opus";
 
-const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+pub(crate) const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
 fn read_settings(qp: &QueuePaths) -> serde_json::Map<String, serde_json::Value> {
     std::fs::read_to_string(&qp.settings)
@@ -208,6 +208,8 @@ pub struct Settings {
     pub team: TeamSettings,
     pub planner: PlannerSettings,
     pub dictation: DictationSettings,
+    /// Preferred agent, model and effort per kind of work; see [`crate::capabilities`].
+    pub capabilities: crate::capabilities::Profiles,
 }
 
 impl Default for Settings {
@@ -220,6 +222,7 @@ impl Default for Settings {
             team: TeamSettings::default(),
             planner: PlannerSettings::default(),
             dictation: DictationSettings::default(),
+            capabilities: crate::capabilities::Profiles::default(),
         }
     }
 }
@@ -297,6 +300,7 @@ impl Settings {
             self.dictation.model = d.dictation.model;
         }
         self.planner.switch_below_left = clamp_f(self.planner.switch_below_left, 0.0, 90.0, 25.0);
+        self.capabilities.clamp();
     }
 }
 
