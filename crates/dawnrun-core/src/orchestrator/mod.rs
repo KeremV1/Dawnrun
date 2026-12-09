@@ -41,6 +41,9 @@ pub fn is_orchestrator_name(name: &str) -> bool {
 /// At most this many copies of one worker at a time. Evidence (09.12.2026 research): gains from parallel coding
 /// agents flatten at about 3-6 (Claude Code teams "start with 3-5"; Codex caps subagents at 6 by default).
 pub const MAX_COUNT: u32 = 6;
+/// The values Settings → Team offers for "agents at the same time", and the ceiling of a worker count.
+pub const PARALLEL_PRESETS: [usize; 6] = [1, 3, 6, 12, 18, 24];
+pub const HARD_MAX: u32 = 24;
 
 // ---------------------------------------------------------------- configuration
 
@@ -150,7 +153,7 @@ impl<'de> Deserialize<'de> for Workers {
                 let mut list = Vec::new();
                 for v in &items {
                     let pick = pick_of(v).map_err(D::Error::custom)?;
-                    let count = v.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_COUNT as u64) as u32;
+                    let count = v.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, HARD_MAX as u64) as u32;
                     let capability = match text(v, "capability") {
                         None => None,
                         Some(c) => Some(Capability::parse(&c).ok_or_else(|| D::Error::custom(format!("unknown capability \"{c}\"")))?),
@@ -271,12 +274,12 @@ mod tests {
     #[test]
     fn workers_and_lead_picks() {
         let o = Orchestra::from_json(
-            r#"{"lead":{"agent":"codex","effort":"High"},"workers":[{"agent":"agy","model":"carbon","count":20},{"agent":"claude","model":"sonnet","count":0,"capability":"testing"}]}"#,
+            r#"{"lead":{"agent":"codex","effort":"High"},"workers":[{"agent":"agy","model":"carbon","count":30},{"agent":"claude","model":"sonnet","count":0,"capability":"testing"}]}"#,
         )
         .unwrap();
         assert_eq!(o.lead, Lead::Pick(Pick::new(Agent::Codex, None, Some("high"))));
         let Workers::List(w) = &o.workers else { panic!() };
-        assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 6));
+        assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 24));
         assert_eq!((w[1].count, w[1].capability), (1, Some(Capability::Testing)));
         // round trip
         assert_eq!(Orchestra::from_json(&serde_json::to_string(&o).unwrap()).unwrap(), o);

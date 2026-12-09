@@ -740,6 +740,15 @@ export const en = {
   "orch.review.issues.other": "{n} issues",
   "orch.report.failed.one": "{n} task failed",
   "orch.report.failed.other": "{n} tasks failed",
+  "orch.par.label": "Orchestrator: agents at the same time",
+  "orch.par.desc": "How many agents one orchestrator job may run at once. More than 6 rarely speeds things up.",
+  "orch.par.title": "How many at the same time?",
+  "orch.par.1": "Up to about 3–6 agents usually speeds the work up.",
+  "orch.par.2": "Beyond 6 the gain flattens: merging, review and shared files become the bottleneck.",
+  "orch.par.3": "Every agent uses its subscription quota at the same time, roughly in proportion.",
+  "orch.par.4": "Each agent runs its own builds and tests, so CPU, memory and disk load grows (one project copy per task).",
+  "orch.par.5": "A good limit depends on your computer and on how many independent parts the job has.",
+  "orch.par.warn": "Above 6 rarely speeds things up, and it burns quota faster and loads the computer.",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -232,7 +232,7 @@ available (several tasks of the same worker may run at the same time):\n"
         s.push_str(&format!("- {} ×{}{}\n", p.who, p.count, if caps.is_empty() { String::new() } else { format!(" — good for: {caps}") }));
     }
     let caps = Capability::ALL.iter().map(|c| c.key()).collect::<Vec<_>>().join(" | ");
-    let slots = pool.iter().map(|p| p.count).sum::<u32>().clamp(1, super::MAX_COUNT);
+    let slots = pool.iter().map(|p| p.count).sum::<u32>().clamp(1, super::HARD_MAX);
     s.push_str(&format!(
         "\nRules:\n\
 - Split the goal into tasks. Every task is self-contained: the worker does not see this conversation or the other \

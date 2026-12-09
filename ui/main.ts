@@ -1576,8 +1576,22 @@ type Tier = 'strong' | 'balanced' | 'fast';
 interface OrchPick { agent: Agent; model: string | null; effort: string | null }
 interface OrchWorker extends OrchPick { count: number; capability: CapKey | null }
 interface OrchConfig { lead: 'auto' | OrchPick; workers: 'auto' | OrchWorker[]; approvePlan: boolean; isolation: 'auto' | 'shared'; test: string | null }
-/** The most tasks one worker line may run at the same time (the same limit as `orchestrator::MAX_COUNT` in the core). */
-const MAX_WORKER_COUNT = 6;
+/** The values Settings → Team offers for "agents at the same time" (the same list as `PARALLEL_PRESETS` in the core). */
+const PARALLEL_CHOICES = [1, 3, 6, 12, 18, 24];
+/** The most tasks one worker line may run at the same time: the user's limit. */
+const maxWorkerCount = () => settings.team.orchestraMaxParallel;
+/** The ⓘ text for the limit: short, plain lines. */
+function parallelInfo(): HTMLElement {
+  const box = el('div', 'parallel-info');
+  const ul = el('ul', '');
+  for (const k of ['orch.par.1', 'orch.par.2', 'orch.par.3', 'orch.par.4', 'orch.par.5'] as MessageKey[]) ul.append(el('li', '', t(k)));
+  box.append(el('strong', '', t('orch.par.title')), ul);
+  return box;
+}
+/** A muted warning line while the limit is above 6 (more rarely helps; it costs quota and load). */
+function parallelWarn(): HTMLElement | null {
+  return settings.team.orchestraMaxParallel > 6 ? el('div', 'muted small parallel-warn', t('orch.par.warn')) : null;
+}
 const WORK_KEYS: CapKey[] = ['architecture', 'frontend', 'backend', 'testing', 'review', 'images', 'audioVideo', 'research', 'docs'];
 const isOrch = (it: Item) => it.agent === 'orchestrator';
 const newOrch = (): OrchConfig => ({ lead: 'auto', workers: 'auto', approvePlan: false, isolation: 'auto', test: null });
@@ -1592,7 +1606,7 @@ function orchOf(raw: unknown): OrchConfig {
   return {
     lead: r.lead && typeof r.lead === 'object' ? pick(r.lead) : 'auto',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    workers: Array.isArray(r.workers) && r.workers.length ? r.workers.map((w: any) => ({ ...pick(w), count: Math.min(MAX_WORKER_COUNT, Math.max(1, Number(w.count) || 1)), capability: w.capability ?? null })) : 'auto',
+    workers: Array.isArray(r.workers) && r.workers.length ? r.workers.map((w: any) => ({ ...pick(w), count: Math.min(PARALLEL_CHOICES[PARALLEL_CHOICES.length - 1], Math.max(1, Number(w.count) || 1)), capability: w.capability ?? null })) : 'auto',
     approvePlan: !!r.approvePlan,
     isolation: r.isolation === 'shared' ? 'shared' : 'auto',
     test: typeof r.test === 'string' && r.test.trim() ? r.test : null,
@@ -1678,7 +1692,7 @@ function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HT
     list.forEach((w, i) => {
       const stepper = el('div', 'stepper');
       const dec = el('button', '', '−'); dec.title = t('orch.fewer'); dec.disabled = w.count <= 1;
-      const inc = el('button', '', '+'); inc.title = t('orch.more'); inc.disabled = w.count >= MAX_WORKER_COUNT;
+      const inc = el('button', '', '+'); inc.title = t('orch.more'); inc.disabled = w.count >= maxWorkerCount();
       const num = el('span', 'count', `×${w.count}`); num.title = t('orch.countTip');
       dec.onclick = () => { w.count -= 1; commit(); };
       inc.onclick = () => { w.count += 1; commit(); };
@@ -1695,8 +1709,10 @@ function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HT
     const total = list.reduce((n, w) => n + w.count, 0);
     const add = el('button', 'btn-sm', t('orch.addWorker'));
     add.onclick = () => { list.push({ agent: firstUsable(), model: null, effort: null, count: 1, capability: null }); commit(); };
-    const foot = el('div', 'orch-foot'); foot.append(add, el('span', 'muted small', tp('orch.poolTotal', total)));
+    const foot = el('div', 'orch-foot'); foot.append(add, el('span', 'muted small', tp('orch.poolTotal', total)), infoTip(parallelInfo()));
     sec.append(rows, foot);
+    const warn = parallelWarn();
+    if (warn) sec.append(warn);
     return sec;
   };
 
@@ -2614,7 +2630,7 @@ interface Settings {
   dictation: { model: 'base' | 'small' };
   appearance: { theme: ThemeChoice; language: 'system' | Lang };
   agents: Record<Agent, AgentSettings>;
-  team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number };
+  team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number; orchestraMaxParallel: number };
   planner: { switchBelowLeft: number };
   capabilities: Partial<Record<CapKey, CapPick[]>>;
   guide: { welcomeSeen: boolean; jobCreated: boolean; started: boolean; finished: boolean };
@@ -2632,7 +2648,7 @@ function defaultSettings(): Settings {
     dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true), antigravity: agentDefaults(true) },
-    team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0 },
+    team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0, orchestraMaxParallel: 6 },
     planner: { switchBelowLeft: 25 },
     capabilities: {},
     guide: { welcomeSeen: false, jobCreated: false, started: false, finished: false },
@@ -2968,6 +2984,10 @@ function showSettings() {
       tm.append(setLine(t('settings.team.limit'), t('settings.team.limitDesc'), numBox(st.team.roleBlockUsed, 50, 100, (v) => (st.team.roleBlockUsed = v))));
       tm.append(setLine(t('settings.team.out'), t('settings.team.outDesc'),
         choice([['leadDoesIt', t('settings.team.leadDoes')], ['otherRole', t('settings.team.otherRole')]] as ['leadDoesIt' | 'otherRole', string][], st.team.roleFallback, (v) => { st.team.roleFallback = v; draw(); })));
+      const op = el('div', 'par-control');
+      op.append(choice(PARALLEL_CHOICES.map((n) => [String(n), String(n)] as [string, string]), String(st.team.orchestraMaxParallel), (v) => { st.team.orchestraMaxParallel = Number(v); draw(); }), infoTip(parallelInfo()));
+      tm.append(setLine(t('orch.par.label'), t('orch.par.desc'), op));
+      if (st.team.orchestraMaxParallel > 6) tm.append(el('div', 'muted small parallel-warn', t('orch.par.warn')));
       tm.append(setLine(t('settings.team.maxParallel'), t('settings.team.maxParallelDesc'), numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, '', t('settings.team.noLimit'))));
       const l = group(t('settings.team.leadCap'));
       const leadOn = st.team.fallbackLeadUsed < 100;

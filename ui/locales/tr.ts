@@ -741,6 +741,15 @@ const tr: Messages = {
   "orch.review.issues.other": "{n} sorun",
   "orch.report.failed.one": "{n} görev başarısız",
   "orch.report.failed.other": "{n} görev başarısız",
+  "orch.par.label": "Orkestratör: aynı anda ajan sayısı",
+  "orch.par.desc": "Bir orkestratör işinin aynı anda kaç ajan çalıştırabileceği. 6'dan fazlası nadiren hızlandırır.",
+  "orch.par.title": "Aynı anda kaç tane?",
+  "orch.par.1": "Yaklaşık 3–6 ajana kadar iş genellikle hızlanır.",
+  "orch.par.2": "6'dan sonra kazanç düzleşir: birleştirme, inceleme ve ortak dosyalar darboğaz olur.",
+  "orch.par.3": "Her ajan aboneliğinin kotasını aynı anda harcar, kabaca orantılı olarak.",
+  "orch.par.4": "Her ajan kendi derleme ve testlerini çalıştırır; işlemci, bellek ve disk yükü artar (görev başına bir proje kopyası).",
+  "orch.par.5": "İyi bir sınır, bilgisayarınıza ve işin kaç bağımsız parçası olduğuna bağlıdır.",
+  "orch.par.warn": "6'nın üstü nadiren hızlandırır; kotayı daha hızlı harcar ve bilgisayarı yorar.",
 };
 
 export default tr;

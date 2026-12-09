@@ -8,6 +8,13 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ### Added
 
+- **Orchestrator in the window**: "Orchestrator" is a fourth choice when you add a job (lead: auto or your pick; workers: auto or
+  your own lines with a count and an optional kind of work; "let me approve the plan"; isolation; test command). A pick that
+  cannot be used right now is faded with "instead: ...". A job's panel shows its waves and task cards (agent, substitution,
+  time, merged, summary), the result branch with a copy button, and the test, review and repair outcome; a ready plan shows
+  a "Plan ready - review" button where you can edit, approve or reject it.
+- Settings -> Team: "Orchestrator: agents at the same time" (1, 3, 6, 12, 18 or 24; default 6) with an info popover and a
+  warning above 6. It caps the worker counts and the total number of tasks running at once.
 - **Orchestrator** (engine; the window comes later): a job with `agent: orchestrator` is planned by a lead model,
   split into tasks that run in waves on the right agent for each kind of work (several of the same worker at once
   for a swarm), merged, tested and reviewed by another agent, with up to two repair rounds. It works with three

@@ -741,5 +741,14 @@ const de: Locale = {
   "orch.review.issues.other": "{n} Probleme",
   "orch.report.failed.one": "{n} Aufgabe fehlgeschlagen",
   "orch.report.failed.other": "{n} Aufgaben fehlgeschlagen",
+  "orch.par.label": "Orchestrator: Agenten gleichzeitig",
+  "orch.par.desc": "Wie viele Agenten ein Orchestrator-Auftrag gleichzeitig starten darf. Mehr als 6 beschleunigt selten.",
+  "orch.par.title": "Wie viele gleichzeitig?",
+  "orch.par.1": "Bis etwa 3–6 Agenten wird die Arbeit meist schneller.",
+  "orch.par.2": "Ab 6 flacht der Gewinn ab: Zusammenführen, Review und gemeinsame Dateien werden zum Engpass.",
+  "orch.par.3": "Jeder Agent verbraucht gleichzeitig sein Abo-Kontingent, ungefähr proportional.",
+  "orch.par.4": "Jeder Agent führt eigene Builds und Tests aus; CPU-, Speicher- und Plattenlast steigen (eine Projektkopie pro Aufgabe).",
+  "orch.par.5": "Ein gutes Limit hängt von Ihrem Computer ab und davon, wie viele unabhängige Teile die Aufgabe hat.",
+  "orch.par.warn": "Mehr als 6 beschleunigt selten, verbraucht aber schneller Kontingent und belastet den Computer.",
 };
 export default de;

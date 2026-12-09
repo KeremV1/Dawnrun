@@ -672,3 +672,79 @@ button.mic.recording, .drawer .mic.recording { color: var(--bad); border-color: 
 .guide-step.done { color: var(--ok); }
 .guide-tick { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-style: normal; font-weight: 700; line-height: 1; }
 .guide-step.done .guide-tick { background: var(--ok); border-color: var(--ok); color: var(--bg-top); }
+
+/* orchestrator */
+.dot.orch { background: conic-gradient(var(--claude), var(--codex), var(--agy), var(--claude)); }
+.chip.orch { background: var(--surface-2); color: var(--soft); border: 1px solid var(--line-strong); }
+.drawer .opts .opt.orch-opt.on { color: var(--text); background: var(--surface-2); border-color: var(--text); }
+.drawer button.switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--line-strong); transition: background 0.15s; }
+.drawer button.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.drawer button.switch.on { background: var(--accent); }
+.drawer button.switch.on::after { transform: translateX(16px); }
+.orch-editor { display: flex; flex-direction: column; gap: 18px; }
+.orch-rows { display: flex; flex-direction: column; gap: 6px; }
+.orch-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 6px 8px; border: 1px solid var(--line); border-left: 3px solid var(--codex); border-radius: 9px; background: var(--surface-2); }
+.orch-row.claude { border-left-color: var(--claude); }
+.orch-row.antigravity { border-left-color: var(--agy); }
+.orch-row.faded > .orch-line { opacity: 0.55; }
+.orch-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.orch-line .sel-wrap { min-width: 130px; flex: 1; }
+.orch-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.orch-meta .tier { font-weight: 600; }
+.orch-meta .instead { color: var(--warn); font-weight: 600; }
+.orch-foot { display: flex; align-items: center; gap: 12px; }
+.orch-opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.orch-options { display: flex; flex-direction: column; gap: 18px; }
+.orch-test { margin-top: 0; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.stepper button { border: 0; background: transparent; padding: 4px 9px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.stepper button:disabled { color: var(--muted); cursor: default; }
+.stepper .count { min-width: 30px; text-align: center; font-size: 12px; font-weight: 600; }
+.par-control { display: inline-flex; align-items: center; gap: 8px; }
+.parallel-info ul { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+.parallel-info { max-width: 320px; font-size: 12px; line-height: 1.45; }
+.parallel-warn { margin-top: 6px; }
+.orch-run .orch-facts { display: flex; flex-direction: column; gap: 6px; }
+.orch-run .orch-facts .field { display: flex; align-items: center; gap: 10px; }
+.orch-run .orch-facts .field > span { min-width: 110px; color: var(--muted); font-size: 12px; }
+.branch-line { display: inline-flex; align-items: center; gap: 8px; }
+.wave-head { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.otasks { display: flex; flex-direction: column; gap: 6px; }
+.otask { padding: 7px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 9px; background: var(--surface-2); }
+.otask.codex { border-left-color: var(--codex); }
+.otask.claude { border-left-color: var(--claude); }
+.otask.antigravity { border-left-color: var(--agy); }
+.otask-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.otask-top.clickable { cursor: pointer; }
+.otask-title { flex: 1; min-width: 120px; font-weight: 600; }
+.otask-note { margin-top: 4px; }
+.otask-detail { display: none; margin-top: 6px; }
+.otask.open .otask-detail { display: block; }
+.otask-detail p { margin: 0 0 4px; user-select: text; -webkit-user-select: text; }
+.sdot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; }
+.sdot.running { background: var(--accent); animation: orch-pulse 1.2s ease-in-out infinite; }
+.sdot.done { background: var(--ok); }
+.sdot.failed { background: var(--bad); }
+.sdot.skipped { background: var(--muted); }
+@keyframes orch-pulse { 50% { opacity: 0.35; } }
+.tag.soft { background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+.merged { color: var(--ok); font-weight: 700; }
+.orch-verify { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.vline.ok { color: var(--ok); }
+.vline.bad { color: var(--bad); }
+.orch-out { margin: 0; padding: 8px 10px; max-height: 160px; overflow: auto; border-radius: 8px; background: var(--surface-2); font: 12px/1.5 var(--mono); user-select: text; -webkit-user-select: text; }
+.badge.plan-badge { border: 0; cursor: pointer; font-family: inherit; }
+.badge.plan-badge:hover { filter: brightness(1.1); }
+.dialog .box.wide { width: 720px; }
+.plan-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; padding-right: 4px; }
+.ptask { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.ptask-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ptask-top .icon-btn { margin-left: auto; }
+.ptask-id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.ptask details summary { cursor: pointer; color: var(--accent-text); font-weight: 600; }
+.ptask .prompt-edit { width: 100%; min-height: 90px; margin-top: 6px; }
+.plan-error { margin-bottom: 10px; padding: 8px 12px; border-radius: 9px; background: var(--bad-soft); color: var(--bad); font-weight: 600; user-select: text; -webkit-user-select: text; }
+.plan-test { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.plan-test .dlg-input { margin-top: 0; }
+.plan-reject-label { margin-top: 12px; }
+.plan-reason { margin-top: 6px; }

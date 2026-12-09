@@ -146,3 +146,13 @@ fn language_accepts_system_and_the_seven_codes() {
     std::fs::write(&qp.settings, json!({"appearance": {"language": "pt"}}).to_string()).unwrap();
     assert_eq!(Settings::load(&qp).appearance.language, "system");
 }
+
+#[test]
+fn orchestra_parallel_snaps_down_to_an_offered_value() {
+    let (_t, qp) = qp();
+    assert_eq!(Settings::load(&qp).team.orchestra_max_parallel, 6);
+    for (given, want) in [(0, 1), (2, 1), (3, 3), (5, 3), (7, 6), (13, 12), (24, 24), (99, 24)] {
+        std::fs::write(&qp.settings, json!({"team": {"orchestraMaxParallel": given}}).to_string()).unwrap();
+        assert_eq!(Settings::load(&qp).team.orchestra_max_parallel, want, "{given}");
+    }
+}

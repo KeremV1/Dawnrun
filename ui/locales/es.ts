@@ -741,5 +741,14 @@ const es: Locale = {
   "orch.review.issues.other": "{n} problemas",
   "orch.report.failed.one": "{n} tarea fallida",
   "orch.report.failed.other": "{n} tareas fallidas",
+  "orch.par.label": "Orquestador: agentes a la vez",
+  "orch.par.desc": "Cuántos agentes puede ejecutar a la vez un trabajo del orquestador. Más de 6 rara vez acelera.",
+  "orch.par.title": "¿Cuántos a la vez?",
+  "orch.par.1": "Hasta unos 3–6 agentes el trabajo suele acelerarse.",
+  "orch.par.2": "Pasado 6 la ganancia se aplana: fusionar, revisar y los archivos compartidos son el cuello de botella.",
+  "orch.par.3": "Cada agente gasta su cuota de suscripción a la vez, más o menos en proporción.",
+  "orch.par.4": "Cada agente ejecuta sus propias compilaciones y pruebas, así que crece la carga de CPU, memoria y disco (una copia del proyecto por tarea).",
+  "orch.par.5": "Un buen límite depende de tu equipo y de cuántas partes independientes tiene el trabajo.",
+  "orch.par.warn": "Más de 6 rara vez acelera, gasta la cuota más rápido y carga el equipo.",
 };
 export default es;

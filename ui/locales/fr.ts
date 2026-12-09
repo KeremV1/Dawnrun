@@ -741,5 +741,14 @@ const fr: Locale = {
   "orch.review.issues.other": "{n} problèmes",
   "orch.report.failed.one": "{n} tâche en échec",
   "orch.report.failed.other": "{n} tâches en échec",
+  "orch.par.label": "Orchestrateur : agents en même temps",
+  "orch.par.desc": "Combien d'agents un travail d'orchestrateur peut lancer en même temps. Au-delà de 6, le gain est rare.",
+  "orch.par.title": "Combien en même temps ?",
+  "orch.par.1": "Jusqu'à 3–6 agents environ, le travail va en général plus vite.",
+  "orch.par.2": "Au-delà de 6, le gain s'aplatit : fusion, relecture et fichiers partagés deviennent le goulot.",
+  "orch.par.3": "Chaque agent consomme son quota d'abonnement en même temps, à peu près proportionnellement.",
+  "orch.par.4": "Chaque agent lance ses propres builds et tests : la charge CPU, mémoire et disque augmente (une copie du projet par tâche).",
+  "orch.par.5": "Une bonne limite dépend de votre ordinateur et du nombre de parties indépendantes du travail.",
+  "orch.par.warn": "Au-delà de 6, le gain est rare, le quota part plus vite et l'ordinateur est plus chargé.",
 };
 export default fr;

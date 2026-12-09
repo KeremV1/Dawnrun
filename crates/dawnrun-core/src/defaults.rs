@@ -162,11 +162,13 @@ pub struct TeamSettings {
     pub fallback_lead_used: f64,
     /// 0 = no limit.
     pub max_parallel: usize,
+    /// Agents an orchestrator job may run at the same time: 1, 3, 6, 12, 18 or 24.
+    pub orchestra_max_parallel: usize,
 }
 
 impl Default for TeamSettings {
     fn default() -> Self {
-        TeamSettings { role_block_used: 90.0, role_fallback: "leadDoesIt".into(), fallback_lead_used: 90.0, max_parallel: 0 }
+        TeamSettings { role_block_used: 90.0, role_fallback: "leadDoesIt".into(), fallback_lead_used: 90.0, max_parallel: 0, orchestra_max_parallel: crate::orchestrator::MAX_COUNT as usize }
     }
 }
 
@@ -294,6 +296,8 @@ impl Settings {
             self.default_effort = d.default_effort;
         }
         self.general.parallel = self.general.parallel.clamp(1, 5);
+        // only the offered values count: anything else snaps down to the nearest one
+        self.team.orchestra_max_parallel = crate::orchestrator::PARALLEL_PRESETS.iter().rev().find(|p| **p <= self.team.orchestra_max_parallel).copied().unwrap_or(1);
         if !["system", "light", "dark"].contains(&self.appearance.theme.as_str()) {
             self.appearance.theme = d.appearance.theme;
         }

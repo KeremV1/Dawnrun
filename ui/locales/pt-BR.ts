@@ -741,5 +741,14 @@ const ptBR: Locale = {
   "orch.review.issues.other": "{n} problemas",
   "orch.report.failed.one": "{n} tarefa falhou",
   "orch.report.failed.other": "{n} tarefas falharam",
+  "orch.par.label": "Orquestrador: agentes ao mesmo tempo",
+  "orch.par.desc": "Quantos agentes um trabalho do orquestrador pode executar ao mesmo tempo. Mais de 6 raramente acelera.",
+  "orch.par.title": "Quantos ao mesmo tempo?",
+  "orch.par.1": "Até uns 3–6 agentes o trabalho costuma ficar mais rápido.",
+  "orch.par.2": "Acima de 6 o ganho se achata: mesclagem, revisão e arquivos compartilhados viram o gargalo.",
+  "orch.par.3": "Cada agente gasta a cota da assinatura ao mesmo tempo, mais ou menos em proporção.",
+  "orch.par.4": "Cada agente roda seus próprios builds e testes, então a carga de CPU, memória e disco cresce (uma cópia do projeto por tarefa).",
+  "orch.par.5": "Um bom limite depende do seu computador e de quantas partes independentes o trabalho tem.",
+  "orch.par.warn": "Acima de 6 raramente acelera, gasta a cota mais rápido e sobrecarrega o computador.",
 };
 export default ptBR;

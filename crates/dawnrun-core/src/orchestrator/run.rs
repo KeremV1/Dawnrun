@@ -553,7 +553,7 @@ impl Core {
     fn scheduler(&self) -> Scheduler {
         let s = self.store.get();
         let settings = Settings::load(self.qp());
-        let total = schedule::total_limit(settings.team.max_parallel, self.layout.pool_total(), AUTO_PARALLEL);
+        let total = schedule::total_limit(settings.team.max_parallel, self.layout.pool_total(), AUTO_PARALLEL, settings.team.orchestra_max_parallel);
         let nodes = s
             .tasks
             .iter()
