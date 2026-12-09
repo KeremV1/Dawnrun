@@ -3409,12 +3409,13 @@ async function main() {
       lead: { agent: 'claude', model: 'opus', effort: 'high' },
       workers: [
         { agent: 'codex', model: 'gpt-6.2-sol', effort: null, count: 1, capability: 'frontend' },
-        { agent: 'codex', model: 'gpt-6.2-terra', effort: null, count: 3, capability: null },
+        { agent: 'codex', model: 'gpt-6.1-terra', effort: null, count: 3, capability: null },
         { agent: 'antigravity', model: 'gemini-4-hydrogen', effort: null, count: 2, capability: 'testing' },
       ],
       approvePlan: true, isolation: 'auto', test: 'npm test',
     } };
     openComposer();
+    window.setTimeout(() => document.querySelector('.drawer .orch-editor')?.scrollIntoView({ block: 'start' }), 1500);
   }
   else if (demoOpen?.dialog === 'plan') {
     const it = snap?.items.find((i) => i.phase === 'awaitingApproval');

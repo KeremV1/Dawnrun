@@ -312,7 +312,7 @@ fn demo_pool() -> Orchestra {
         lead: Lead::Pick(Pick::new(Agent::Claude, Some("opus"), Some("high"))),
         workers: Workers::List(vec![
             w(Agent::Codex, "gpt-6.2-sol", 1, Some(Capability::Frontend)),
-            w(Agent::Codex, "gpt-6.2-terra", 3, None),
+            w(Agent::Codex, "gpt-6.1-terra", 3, None),
             w(Agent::Antigravity, "gemini-4-hydrogen", 2, Some(Capability::Testing)),
         ]),
         approve_plan: false,
@@ -389,7 +389,7 @@ pub fn orchestra_state(id: &str) -> Option<OrchestraState> {
             let mut hero = demo_task(&by("hero"), 0, TaskStatus::Done, ("antigravity", "gemini-4-neon", None), Some((34, Some(27))), true, &p("Üç ana sayfa görseli hazır.", "Three landing images ready."));
             hero.substituted_from = Some(Pick::new(Agent::Codex, Some("gpt-6.2-sol"), None));
             hero.reason = Some(p("Codex'in kotası bitti, Antigravity yapıyor", "Codex had no quota left, Antigravity does it"));
-            let terra: Who = ("codex", "gpt-6.2-terra", None);
+            let terra: Who = ("codex", "gpt-6.1-terra", None);
             let mut cart = demo_task(&by("tests"), 2, TaskStatus::Running, terra, Some((6, None)), false, "");
             cart.id = "tests-cart".into();
             cart.title = p("API testleri: sepet", "API tests: cart");
@@ -431,7 +431,7 @@ pub fn orchestra_state(id: &str) -> Option<OrchestraState> {
                     Capability::Backend | Capability::Frontend => ("codex", "gpt-6.2-sol", Some("high")),
                     Capability::Images => ("antigravity", "gemini-4-neon", None),
                     Capability::Docs => ("claude", "sonnet", None),
-                    _ => ("codex", "gpt-6.2-terra", None),
+                    _ => ("codex", "gpt-6.1-terra", None),
                 }
             };
             let waves = [("schema", 0), ("hero", 0), ("api", 1), ("pages", 1), ("tests", 2), ("docs", 2)];
@@ -455,7 +455,7 @@ pub fn orchestra_state(id: &str) -> Option<OrchestraState> {
                 plan: Some(plan),
                 tasks,
                 repair_rounds: 1,
-                review: Some(ReviewState { round: 2, reviewer: Some(Pick::new(Agent::Codex, Some("gpt-6.2-terra"), None)), ok: true, issues: vec![] }),
+                review: Some(ReviewState { round: 2, reviewer: Some(Pick::new(Agent::Codex, Some("gpt-6.1-terra"), None)), ok: true, issues: vec![] }),
                 test: Some(TestState { command: "npm test".into(), ok: true, round: 2, output: "Tests: 112 passed, 112 total".into() }),
                 summary: p("6 görev, 3 dalga; test ve inceleme geçti.", "6 tasks in 3 waves; tests and review pass."),
                 started: Some(ago(75)),
