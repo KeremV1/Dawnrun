@@ -35,7 +35,23 @@ fn item(id: &str, title: &str, agent: &str, model: Option<&str>, effort: Option<
     }
 }
 
+/// `DAWNRUN_DEMO_DIALOG=guide`: an empty queue, to show the first-run hints.
+fn demo_dialog_is(name: &str) -> bool {
+    std::env::var("DAWNRUN_DEMO_DIALOG").map(|v| v == name).unwrap_or(false)
+}
+
 pub fn snapshot(dir: &str) -> Snapshot {
+    let mut snap = full_snapshot(dir);
+    if demo_dialog_is("guide") {
+        snap.items.clear();
+        snap.events.clear();
+        snap.running = false;
+        snap.note = None;
+    }
+    snap
+}
+
+fn full_snapshot(dir: &str) -> Snapshot {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let rows = vec![
         (Item {
@@ -227,6 +243,9 @@ pub fn snapshot_changes() -> Vec<dawnrun_core::snapshot::Change> {
 }
 
 /// Sample agent status: Codex through the VS Code extension, Claude on PATH, Antigravity from its installer; all signed in.
+///
+/// With `DAWNRUN_DEMO_AGENTS=partial` (or the `welcome` dialog) Antigravity is not installed and Codex is not
+/// signed in, to show the Install and Sign in buttons.
 pub fn agent_statuses() -> crate::AgentStatuses {
     use dawnrun_core::agents::AgentStatus;
     let ok = |path: &str, source: &str, editor: Option<&str>, version: &str, plan: &str| AgentStatus {
@@ -240,9 +259,20 @@ pub fn agent_statuses() -> crate::AgentStatuses {
         signed_in: Some(true),
         ..Default::default()
     };
-    crate::AgentStatuses {
+    let mut s = crate::AgentStatuses {
         codex: ok("~/.vscode/extensions/openai.chatgpt/bin/codex", "editor", Some("VS Code"), "0.130.0", "plus"),
         claude: ok("~/.local/bin/claude", "path", None, "2.1.332", "max"),
         antigravity: ok("~/AppData/Local/agy/bin/agy.exe", "installer", None, "1.5.25", "Google AI Pro"),
+    };
+    let partial = std::env::var("DAWNRUN_DEMO_AGENTS").map(|v| v == "partial").unwrap_or(false) || demo_dialog_is("welcome");
+    if partial {
+        s.codex.path = Some("~/.local/bin/codex".into());
+        s.codex.source = "path".into();
+        s.codex.editor = None;
+        s.codex.signed_in = Some(false);
+        s.codex.plan = None;
+        s.codex.plan_ok = None;
+        s.antigravity = AgentStatus { source: "none".into(), ..Default::default() };
     }
+    s
 }
