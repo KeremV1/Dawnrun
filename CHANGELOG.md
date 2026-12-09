@@ -46,6 +46,8 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ### Fixed
 
+- A job, teammate or task whose final message starts with "❌" but does not say "BLOCKED" (for example
+  "❌ No blockers, all tests pass") is no longer treated as blocked.
 - Team role rows: the chosen agent shows its name and the other two their colour dot, so all three
   agents fit (the Antigravity button was cut off).
 
