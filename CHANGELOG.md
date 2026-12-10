@@ -6,10 +6,20 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Swarm** has its own button: one lead and several copies of one model working side by side. The lead chooses how
+  many copies by the size of the job (up to 6), or you set the number.
+
 ### Changed
 
-- Orchestrator rows in the queue say what runs: "Swarm · <model> ×N" for one model in many copies, otherwise the
-  lead and the number of workers.
+- New job: "How should it be done?" comes first (One model, Team, Swarm, Orchestration); the agent row only lists
+  Claude, Codex and Antigravity.
+- Orchestration: workers have no count any more, independent tasks run side by side by themselves. Plan approval,
+  isolation and the test command moved under "Advanced".
+- Settings -> Team: the two limits for agents and teammates at the same time are gone; Dawnrun decides.
+- The progress card shows the name of the running job in full, and how many more are running.
+- Queue rows name a swarm with its model, and an orchestration with its lead and number of workers.
 
 ### Fixed
 

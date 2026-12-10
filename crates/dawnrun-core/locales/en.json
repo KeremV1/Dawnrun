@@ -123,6 +123,7 @@
   "status.version_failed": "Found, but it did not report a version.",
   "status.not_signed_in": "Not signed in. Sign in once in the terminal, the editor extension or the app.",
   "status.no_plan": "Signed in, but the account has no paid plan. Claude Code needs Pro, Max, Team or Enterprise, or API billing.",
+  "orchestra.name_swarm": "Swarm",
   "orchestra.name": "Orchestrator",
   "orchestra.how_git": "own branch {branch}",
   "orchestra.how_shared": "shared folder",

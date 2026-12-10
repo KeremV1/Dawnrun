@@ -37,7 +37,7 @@ You add jobs to a queue. A job is a prompt plus optional attachments. Dawnrun ru
 - **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write them in the window, or dictate them: Windows and macOS use the system's voice typing, Linux uses offline Whisper (the model, about 140 MB, is downloaded once; audio never leaves your computer). Attach images, PDFs or any other file.
 - **Quota-aware.** Dawnrun reads every agent's 5-hour and weekly limits live, at no cost. When quota runs low it waits, then resumes the **same conversation** after the reset. Optionally it hands waiting jobs to another agent instead, in the order you choose. Thresholds are set per agent in Settings.
 - **Parallel.** Run 1 to 5 jobs at once. Only one job runs per folder at a time, so two agents never edit the same files.
-- **Orchestrator.** A lead model plans a job and Dawnrun runs the tasks in waves on the agents and models you pick, mixing Claude, Codex and Antigravity, then merges, tests and reviews the result. See [Orchestrator](#orchestrator).
+- **Orchestrator.** A lead model plans a job and Dawnrun runs the tasks in waves on the agents and models you pick, mixing Claude, Codex and Antigravity, then merges, tests and reviews the result. See [Swarm and orchestration](#swarm-and-orchestration).
 - **Teams.** A lead agent splits a job across teammates of any agent, in parallel. See [Teams](#teams).
 - **Capabilities.** Tell Dawnrun which agent and model you prefer for each kind of work (frontend, backend, images, tests and more), with backups for when one runs out.
 - **Set up from the window.** Install, update and sign in to each agent with one click; Dawnrun shows the exact official command first.
@@ -131,18 +131,30 @@ A job can have a team. The **lead** is Codex, Claude Code or Antigravity, with a
   <img src="docs/media/team.png" alt="Team panel: a lead and its teammates" width="80%">
 </p>
 
-## Orchestrator
+## Swarm and orchestration
 
-Pick **Orchestrator** instead of a single agent when you add a job.
+When you add a job, choose how it should be done:
 
-- **You choose the team.** A lead (for example Opus) and workers with a count, such as GPT Sol ×1 for the frontend, Terra ×3 and Gemini Hydrogen ×2 for tests. Or leave both on **Auto** and Dawnrun picks from your Capabilities.
-- **The lead plans, Dawnrun runs.** The plan is a list of tasks with their kind of work, files and dependencies. Dawnrun runs ready tasks in parallel waves, up to the limit you set (Settings → Team; default 6). You can review and edit the plan before it starts.
+| | What it is | Good for |
+|---|---|---|
+| **One model** | The model you pick does the whole job. | Most jobs |
+| **Team** | A lead hands work to roles you define, each on its own model. | When you know who should do what |
+| **Swarm** | A lead and several copies of one model, side by side. The lead picks the number by the size of the job, or you set it. | Speed; it uses more quota |
+| **Orchestration** | A lead and different workers, each task on the model that suits it. | Large jobs that mix kinds of work |
+
+Swarm and orchestration work the same way underneath:
+
+- **The lead plans, Dawnrun runs.** The plan is a list of tasks with their kind of work, files and dependencies. Independent tasks run side by side, up to six at a time. In an orchestration you can review and edit the plan before it starts.
+- **You choose, or leave it on Auto.** Auto picks the lead and the workers from your Capabilities.
 - **Works with what you have.** Three subscriptions, two or one. A worker that cannot run, or runs out of quota mid-task, is replaced by a model of the same strength on another agent; the window shows this ahead of time.
 - **Your branch stays yours.** In a git repository each writing task works in its own worktree and the results are merged into a new branch, `dawnrun/<job id>`. Your own branch and folder are never touched.
 - **Checked before it is done.** An optional test command runs on the result, and an agent from another vendor reviews it, with up to two repair rounds.
 
 <p align="center">
-  <img src="docs/media/orchestrator-new.png" alt="New job with the orchestrator: a lead and a mixed pool of workers" width="80%">
+  <img src="docs/media/swarm.png" alt="New job as a swarm: a lead and copies of one model" width="80%">
+</p>
+<p align="center">
+  <img src="docs/media/orchestrator-new.png" alt="New job as an orchestration: a lead and different workers" width="80%">
 </p>
 <p align="center">
   <img src="docs/media/orchestrator.png" alt="A running orchestrator job: waves of tasks on different agents" width="80%">

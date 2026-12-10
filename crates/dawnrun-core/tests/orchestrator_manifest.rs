@@ -17,6 +17,7 @@ fn queue() -> (tempfile::TempDir, QueuePaths) {
 fn the_manifest_carries_the_orchestra_block() {
     let (_t, qp) = queue();
     let cfg = Orchestra {
+        mode: Some(dawnrun_core::orchestrator::Mode::Swarm),
         lead: Lead::Pick(Pick::new(Agent::Claude, Some("opus"), None)),
         workers: Workers::List(vec![Worker { pick: Pick::new(Agent::Codex, Some("terra"), None), count: 3, capability: None }]),
         approve_plan: true,

@@ -123,6 +123,7 @@
   "status.version_failed": "Bulundu, ama sürüm bilgisi vermedi.",
   "status.not_signed_in": "Oturum açılmamış. Terminalde, editör eklentisinde ya da uygulamada bir kez oturum açın.",
   "status.no_plan": "Oturum açık ama hesapta ücretli plan yok. Claude Code için Pro, Max, Team ya da Enterprise planı veya API faturalandırması gerekir.",
+  "orchestra.name_swarm": "Swarm",
   "orchestra.name": "Orkestratör",
   "orchestra.how_git": "kendi dalı {branch}",
   "orchestra.how_shared": "ortak klasör",

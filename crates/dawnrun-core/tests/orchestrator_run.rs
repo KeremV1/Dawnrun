@@ -421,19 +421,6 @@ fn a_swarm_never_runs_more_tasks_than_its_count() {
     assert_eq!(script.peak.load(Ordering::SeqCst), 3);
     let st = read_state(&f.qp, "job1").unwrap();
     assert!(st.tasks.iter().all(|t| t.model.as_deref() == Some("gpt-6.2-terra")));
-    // team.maxParallel caps the pool
-    let f = fx();
-    std::fs::write(&f.qp.settings, r#"{"team":{"maxParallel":2}}"#).unwrap();
-    let mut s = Script::new(&[plan(&tasks)]);
-    s.task_ms = 120;
-    let script = Arc::new(s);
-    let cfg = Orchestra {
-        lead: Lead::Pick(Pick::new(Agent::Codex, None, None)),
-        workers: Workers::List(vec![Worker { pick: Pick::new(Agent::Codex, Some("terra"), None), count: 3, capability: None }]),
-        ..Orchestra::default()
-    };
-    orchestrator::run_job(env(&f, cfg, &script, Availability::all_usable()));
-    assert_eq!(script.peak.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -551,6 +538,26 @@ fn unfinished_work_survives_a_quota_wait_and_a_failure() {
         assert_eq!(git(&f.cwd, &["for-each-ref", "refs/heads/dawnrun-task"]), "", "the task branch goes after the merge");
         assert_eq!(script.seen("plan").len(), 1);
     }
+}
+
+#[test]
+fn a_swarm_runs_its_copies_and_an_orchestra_shares_its_workers() {
+    use dawnrun_core::orchestrator::Mode;
+    let five = plan(&[("a", "docs", &[]), ("b", "docs", &[]), ("c", "docs", &[]), ("d", "docs", &[]), ("e", "docs", &[])]);
+    let peak = |mode: Option<Mode>, count: u32| {
+        let f = fx();
+        let script = Arc::new(Script { task_ms: 250, ..Script::new(std::slice::from_ref(&five)) });
+        let workers = Workers::List(vec![Worker { pick: Pick::new(Agent::Claude, Some("sonnet"), None), count, capability: None }]);
+        let r = orchestrator::run_job(env(&f, Orchestra { mode, lead: claude_lead(), workers, ..Orchestra::default() }, &script, Availability::all_usable()));
+        assert_eq!(r.exit, Exit::Done, "{}", r.last_message);
+        script.peak.load(Ordering::SeqCst)
+    };
+    assert_eq!(peak(Some(Mode::Swarm), 5), 5);
+    assert_eq!(peak(Some(Mode::Swarm), 2), 2);
+    // no number: the plan's width decides, up to six
+    assert_eq!(peak(Some(Mode::Swarm), 0), 5);
+    // an orchestra's worker has no count of its own
+    assert_eq!(peak(Some(Mode::Orchestra), 1), 5);
 }
 
 #[test]

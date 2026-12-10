@@ -123,6 +123,7 @@
   "status.version_failed": "Trouvé, mais il n’a pas indiqué sa version.",
   "status.not_signed_in": "Non connecté. Connectez-vous une fois dans le terminal, l’extension de l’éditeur ou l’application.",
   "status.no_plan": "Connecté, mais le compte n'a pas d'abonnement payant. Claude Code nécessite Pro, Max, Team ou Enterprise, ou une facturation API.",
+  "orchestra.name_swarm": "Essaim",
   "orchestra.name": "Orchestrateur",
   "orchestra.how_git": "branche dédiée {branch}",
   "orchestra.how_shared": "dossier partagé",

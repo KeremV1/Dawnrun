@@ -1071,7 +1071,7 @@ impl Engine<'_> {
         self.active.push(Active { id: it.id.clone(), agent: a, lane, title: it.title.clone(), cwd: cwd_key.to_string(), rx, handle: handle.ok() });
         let verb = t(if it.thread.is_some() { "queue.verb_resumed" } else { "queue.verb_started" });
         let retry = if run_no > 1 { tf("queue.attempt", &[("n", &run_no.to_string())]) } else { String::new() };
-        let name = t("orchestra.name");
+        let name = t(if it.orchestra.as_ref().is_some_and(orchestrator::Orchestra::is_swarm) { "orchestra.name_swarm" } else { "orchestra.name" });
         self.log(Some(a), tf("queue.job_started", &[("title", &it.title), ("verb", &verb), ("model", &name), ("effort", &t("queue.default")), ("extra", &retry)]));
     }
 

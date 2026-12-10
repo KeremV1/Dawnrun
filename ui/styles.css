@@ -88,7 +88,9 @@ button { font: inherit; color: inherit; }
 /* the ring is the card's main element: it grows with the window (about 85px at 1366, 120px at 1920) */
 .progress-card { display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 16px; min-width: 0; }
 .progress-top { display: flex; align-items: center; justify-content: center; gap: clamp(12px, 1.2vw, 22px); min-width: 0; }
-.now-text { font-size: 12px; line-height: 1.35; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.now-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.4; }
+.now-text .now-cap { color: var(--muted); }
+.now-text .now-title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .now-text:empty { display: none; }
 .ring { position: relative; width: clamp(76px, 6.3vw, 132px); height: clamp(76px, 6.3vw, 132px); flex: none; }
 .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
@@ -402,6 +404,8 @@ button:not(:disabled):hover { filter: brightness(1.08); }
 .tl-bar.fail { background: repeating-linear-gradient(135deg, var(--bad) 0 4px, color-mix(in srgb, var(--bad) 45%, transparent) 4px 8px); }
 .tl-dur { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tl-axis { display: flex; justify-content: space-between; margin: -4px 64px 0 172px; color: var(--muted); font-size: 12px; }
+.from-file { display: inline-flex; align-items: baseline; gap: 8px; }
+.from-file .exts { color: var(--muted); font-size: 12px; font-weight: 400; }
 .dropzone { display: flex; align-items: center; gap: 12px; padding: 16px 16px; border: 2px dashed var(--line-strong); border-radius: 12px; background: var(--surface-2); }
 .dropzone .dz-icon { font-size: 22px; color: var(--accent-text); flex: none; }
 .dropzone .dz-text { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -695,6 +699,8 @@ button.mic.recording, .drawer .mic.recording { color: var(--bad); border-color: 
 .orch-foot { display: flex; align-items: center; gap: 12px; }
 .orch-opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .orch-options { display: flex; flex-direction: column; gap: 18px; }
+.orch-advanced > summary { cursor: pointer; width: fit-content; color: var(--muted); font-size: 12px; font-weight: 600; }
+.orch-advanced[open] > .orch-options { margin-top: 14px; }
 .orch-test { margin-top: 0; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .stepper button { border: 0; background: transparent; padding: 4px 9px; font-size: 13px; font-weight: 600; cursor: pointer; }

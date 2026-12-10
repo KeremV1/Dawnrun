@@ -186,22 +186,6 @@ fn plain_delegate_in_engine_mode_waits_for_the_member() {
 }
 
 #[test]
-fn max_parallel_one_runs_requests_one_after_the_other() {
-    let Some(e) = env() else { return };
-    std::fs::write(&e.qp.settings, r#"{"team":{"maxParallel":1}}"#).unwrap();
-    e.with_engine(|| {
-        e.session(true, &[
-            call(1, "delegate", json!({"role": "Belgeler", "task": "scenario:slow one", "background": true})),
-            call(2, "delegate", json!({"role": "Tasarım", "task": "scenario:slow two", "background": true})),
-        ]);
-        let w = e.session(true, &[call(1, "wait", json!({}))]);
-        assert_eq!(text(&w[0]).matches("Slow done.").count(), 2);
-    });
-    let (events, _) = team::read_events(&e.qp, 0);
-    assert!(events[0].text.contains("başladı") && events[1].text.contains("bitirdi") && events[2].text.contains("başladı"), "{events:?}");
-}
-
-#[test]
 fn role_fallback_other_role_runs_the_task_elsewhere() {
     let Some(e) = env() else { return };
     e.limits(100.0);

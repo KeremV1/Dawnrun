@@ -123,6 +123,7 @@
   "status.version_failed": "Encontrado, mas não informou a versão.",
   "status.not_signed_in": "Sem login. Entre uma vez no terminal, na extensão do editor ou no aplicativo.",
   "status.no_plan": "Login feito, mas a conta não tem plano pago. O Claude Code precisa de Pro, Max, Team ou Enterprise, ou de cobrança por API.",
+  "orchestra.name_swarm": "Enxame",
   "orchestra.name": "Orquestrador",
   "orchestra.how_git": "branch própria {branch}",
   "orchestra.how_shared": "pasta compartilhada",

@@ -236,13 +236,9 @@ pub fn levels(nodes: &[Node]) -> BTreeMap<String, usize> {
     level
 }
 
-/// How many tasks may run at the same time: `team.maxParallel` when set, else the number of workers (the
-/// sum of the pool's counts; `auto_default` for an automatic pool); never more than `cap`
-/// (`team.orchestraMaxParallel`).
-pub fn total_limit(max_parallel: usize, pool_total: Option<u32>, auto_default: usize, cap: usize) -> usize {
-    let cap = cap.clamp(1, super::HARD_MAX as usize);
-    let base = if max_parallel > 0 { max_parallel } else { pool_total.map_or(auto_default.min(cap), |n| n as usize) };
-    base.clamp(1, cap)
+/// How many tasks may run at the same time: the number of workers the job asks for, else [`super::AUTO_PARALLEL`].
+pub fn total_limit(pool_total: Option<u32>) -> usize {
+    pool_total.unwrap_or(super::AUTO_PARALLEL).clamp(1, super::HARD_MAX) as usize
 }
 
 #[cfg(test)]
@@ -323,12 +319,9 @@ mod tests {
 
     #[test]
     fn total_limit_rules() {
-        assert_eq!(total_limit(0, Some(5), 4, 6), 5);
-        assert_eq!(total_limit(0, Some(30), 4, 6), 6);
-        assert_eq!(total_limit(0, Some(30), 4, 12), 12);
-        assert_eq!(total_limit(2, Some(5), 4, 6), 2);
-        assert_eq!(total_limit(0, None, 4, 6), 4);
-        assert_eq!(total_limit(0, None, 3, 1), 1);
-        assert_eq!(total_limit(0, Some(0), 4, 6), 1);
+        assert_eq!(total_limit(Some(5)), 5);
+        assert_eq!(total_limit(Some(30)), 24);
+        assert_eq!(total_limit(None), 6);
+        assert_eq!(total_limit(Some(0)), 1);
     }
 }

@@ -9,7 +9,7 @@
 use crate::capabilities::{route, substitute, Availability, Capability, ModelLists, Pick, Profiles, Tier};
 
 use super::plan::PoolLine;
-use super::{Worker, Workers};
+use super::{Mode, Orchestra, Worker, Workers, AUTO_PARALLEL};
 
 /// A worker entry with its pick completed to a real model id.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,17 +26,19 @@ pub struct Layout {
     /// Automatic pool: `entries` is empty and slot 0 takes any task.
     pub auto: bool,
     pub lead: Pick,
+    /// The workers have no counts of their own: this many tasks run at once, on whichever worker fits.
+    pub shared_total: Option<u32>,
 }
 
 impl Layout {
-    pub fn new(workers: &Workers, lead: Pick, models: &ModelLists) -> Layout {
-        match workers {
-            Workers::Auto => Layout { entries: Vec::new(), auto: true, lead },
-            Workers::List(list) => Layout {
-                entries: list.iter().map(|w: &Worker| Entry { pick: w.pick.resolve(models), count: w.count, capability: w.capability }).collect(),
-                auto: false,
-                lead,
-            },
+    pub fn new(o: &Orchestra, lead: Pick, models: &ModelLists) -> Layout {
+        match &o.workers {
+            Workers::Auto => Layout { entries: Vec::new(), auto: true, lead, shared_total: None },
+            Workers::List(list) => {
+                let shared_total = (o.mode == Some(Mode::Orchestra) || list.iter().any(|w| w.count == 0)).then_some(AUTO_PARALLEL);
+                let entry = |w: &Worker| Entry { pick: w.pick.resolve(models), count: shared_total.unwrap_or(w.count), capability: w.capability };
+                Layout { entries: list.iter().map(entry).collect(), auto: false, lead, shared_total }
+            }
         }
     }
 
@@ -56,7 +58,7 @@ impl Layout {
 
     /// The pool's total size (None for an automatic pool).
     pub fn pool_total(&self) -> Option<u32> {
-        (!self.auto).then(|| self.entries.iter().map(|e| e.count).sum())
+        (!self.auto).then(|| self.shared_total.unwrap_or_else(|| self.entries.iter().map(|e| e.count).sum()))
     }
 }
 
@@ -245,7 +247,7 @@ mod tests {
     }
 
     fn auto_layout() -> Layout {
-        Layout::new(&Workers::Auto, pk(Agent::Claude, Some("opus")), &models())
+        Layout::new(&Orchestra::default(), pk(Agent::Claude, Some("opus")), &models())
     }
 
     #[test]
@@ -283,7 +285,7 @@ mod tests {
     #[test]
     fn lead_sol_with_a_terra_swarm() {
         let workers = Workers::List(vec![Worker { pick: pk(Agent::Codex, Some("terra")), count: 3, capability: None }]);
-        let l = Layout::new(&workers, pk(Agent::Codex, None), &models());
+        let l = Layout::new(&Orchestra { workers, ..Orchestra::default() }, pk(Agent::Codex, None), &models());
         assert_eq!(l.entries[0].pick.model.as_deref(), Some("gpt-6.2-terra"));
         assert_eq!((l.caps(4), l.pool_total(), l.lead_slot()), (vec![3, 1], Some(3), 1));
         let av = Availability::all_usable();
@@ -302,7 +304,7 @@ mod tests {
             Worker { pick: pk(Agent::Claude, Some("sonnet")), count: 2, capability: None },
             Worker { pick: pk(Agent::Codex, Some("terra")), count: 1, capability: Some(Capability::Frontend) },
         ]);
-        let l = Layout::new(&workers, pk(Agent::Claude, Some("opus")), &models());
+        let l = Layout::new(&Orchestra { workers, ..Orchestra::default() }, pk(Agent::Claude, Some("opus")), &models());
         let av = Availability::all_usable();
         // Frontend: the Terra entry is declared for it
         assert_eq!(choice(run(&l, Capability::Frontend, &av, &|_| true)).slot, 1);
@@ -322,7 +324,7 @@ mod tests {
             Worker { pick: pk(Agent::Codex, Some("terra")), count: 2, capability: None },
             Worker { pick: pk(Agent::Codex, None), count: 1, capability: None },
         ]);
-        let l = Layout::new(&workers, pk(Agent::Claude, Some("opus")), &models());
+        let l = Layout::new(&Orchestra { workers, ..Orchestra::default() }, pk(Agent::Claude, Some("opus")), &models());
         let av = Availability::all_usable().only(&[Agent::Claude]);
         let terra = choice(run(&l, Capability::Testing, &av, &|_| true));
         assert_eq!((terra.pick.agent, terra.pick.model.as_deref(), terra.pick.tier()), (Agent::Claude, Some("sonnet"), Tier::Balanced));
@@ -349,7 +351,7 @@ mod tests {
         let lines = pool_lines(&auto_layout(), &Ctx { profiles: &p, av: &av, models: &m }, 2);
         assert!(lines.iter().any(|l| l.who.starts_with("Claude") && l.good_for.contains(&Capability::Testing)));
         let workers = Workers::List(vec![Worker { pick: pk(Agent::Codex, Some("terra")), count: 3, capability: Some(Capability::Docs) }]);
-        let l = Layout::new(&workers, pk(Agent::Codex, None), &m);
+        let l = Layout::new(&Orchestra { workers, ..Orchestra::default() }, pk(Agent::Codex, None), &m);
         let lines = pool_lines(&l, &Ctx { profiles: &p, av: &av, models: &m }, 2);
         assert_eq!((lines[0].count, lines[0].good_for[0]), (3, Capability::Docs));
         assert!(lines[0].who.contains("balanced"));

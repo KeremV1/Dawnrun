@@ -953,11 +953,10 @@ impl Members {
         Members { qp, launcher: Arc::new(launcher_for), running: Vec::new() }
     }
 
-    /// Claims new requests (respecting `team.maxParallel` per job) and starts them.
+    /// Claims new requests and starts them.
     pub fn pump(&mut self) {
         self.running.retain(|(_, h)| !h.is_finished());
         let Ok(jobs) = std::fs::read_dir(self.qp.data.join("team")) else { return };
-        let mut max_parallel: Option<usize> = None;
         for job in jobs.flatten().filter(|e| e.path().is_dir()) {
             let job_id = job.file_name().to_string_lossy().into_owned();
             let mut pending: Vec<(u32, PathBuf)> = std::fs::read_dir(request_dir(&self.qp, &job_id))
@@ -971,15 +970,11 @@ impl Members {
                 continue;
             }
             pending.sort();
-            let max = *max_parallel.get_or_insert_with(|| crate::defaults::Settings::load(&self.qp).team.max_parallel);
             let Ok(mut ctx) = Context::from_queue(self.qp.clone(), &job_id) else { continue };
             let launcher = self.launcher.clone();
             ctx.launcher = Box::new(move |a: &str| launcher(a));
             let ctx = Arc::new(ctx);
             for (_, path) in pending {
-                if max > 0 && self.running.iter().filter(|(j, _)| *j == job_id).count() >= max {
-                    break;
-                }
                 let claimed = PathBuf::from(format!("{}.taken", path.display()));
                 if std::fs::rename(&path, &claimed).is_err() {
                     continue; // someone else claimed it

@@ -688,14 +688,14 @@ function modelChip(it: Item) {
     const c = el('span', 'chip orch');
     // one model in many copies is a swarm; a mixed pool shows its lead and how many workers it has
     const pool = cfg.workers === 'auto' ? null : cfg.workers;
-    const label = pool && pool.length === 1 && pool[0].count > 1
-      ? t('orch.chipSwarm', { name: capModelName(pool[0].agent, pool[0].model), n: pool[0].count })
+    const label = cfg.mode === 'swarm' && pool
+      ? pool[0].count ? t('orch.chipSwarm', { name: capModelName(pool[0].agent, pool[0].model), n: pool[0].count }) : `${t('mode.swarm')} · ${capModelName(pool[0].agent, pool[0].model)}`
       : pool && pool.length
-        ? tp('orch.chipPool', pool.reduce((n, w) => n + w.count, 0), { name: lead })
+        ? tp('orch.chipPool', pool.length, { name: lead })
         : t('orch.chip', { name: lead });
     c.append(el('i', 'dot orch'), el('span', '', label));
-    c.title = [t('orch.name'), `${t('orch.lead')}: ${cfg.lead === 'auto' ? t('orch.autoCaps') : pickName(cfg.lead)}`,
-      ...(cfg.workers === 'auto' ? [`${t('orch.workers')}: ${t('orch.autoCaps')}`] : cfg.workers.map((w) => `${pickName(w)} ×${w.count}`))].join('\n');
+    c.title = [t(cfg.mode === 'swarm' ? 'mode.swarm' : 'orch.name'), `${t('orch.lead')}: ${cfg.lead === 'auto' ? t('orch.autoCaps') : pickName(cfg.lead)}`,
+      ...(cfg.workers === 'auto' ? [`${t('orch.workers')}: ${t('orch.autoCaps')}`] : cfg.workers.map((w) => `${pickName(w)}${cfg.mode === 'swarm' && w.count ? ` ×${w.count}` : ''}`))].join('\n');
     return c;
   }
   const roles = it.team?.roles ?? [];
@@ -1537,7 +1537,7 @@ function reportSection(it: Item) {
     tile(t('report.parallel'), r.peak_parallel > 1 ? tp('report.nAgents', r.peak_parallel) : t('report.oneAgent'), t('report.peak'));
     tile(t('report.tokens'), tok(total), t('report.incCache'));
     sec.append(tiles);
-    if (r.orchestra) sec.append(orchReport(r.orchestra));
+    if (r.orchestra) sec.append(orchReport(r.orchestra, orchOf(it.orchestra).mode === 'swarm'));
 
     for (const tt of r.totals) {
       const row = el('div', `agent-sum ${tt.agent}`);
@@ -1582,11 +1582,9 @@ function reportSection(it: Item) {
 type Tier = 'strong' | 'balanced' | 'fast';
 interface OrchPick { agent: Agent; model: string | null; effort: string | null }
 interface OrchWorker extends OrchPick { count: number; capability: CapKey | null }
-interface OrchConfig { lead: 'auto' | OrchPick; workers: 'auto' | OrchWorker[]; approvePlan: boolean; isolation: 'auto' | 'shared'; test: string | null }
-/** The values Settings → Team offers for "agents at the same time" (the same list as `PARALLEL_PRESETS` in the core). */
-const PARALLEL_CHOICES = [1, 3, 6, 12, 18, 24];
-/** The most tasks one worker line may run at the same time: the user's limit. */
-const maxWorkerCount = () => settings.team.orchestraMaxParallel;
+interface OrchConfig { mode: 'orchestra' | 'swarm'; lead: 'auto' | OrchPick; workers: 'auto' | OrchWorker[]; approvePlan: boolean; isolation: 'auto' | 'shared'; test: string | null }
+/** The most copies of a swarm's model the window offers; 0 = the lead decides by the size of the job. */
+const MAX_COPIES = 12;
 /** The ⓘ text for the limit: short, plain lines. */
 function parallelInfo(): HTMLElement {
   const box = el('div', 'parallel-info');
@@ -1595,13 +1593,12 @@ function parallelInfo(): HTMLElement {
   box.append(el('strong', '', t('orch.par.title')), ul);
   return box;
 }
-/** A muted warning line while the limit is above 6 (more rarely helps; it costs quota and load). */
-function parallelWarn(): HTMLElement | null {
-  return settings.team.orchestraMaxParallel > 6 ? el('div', 'muted small parallel-warn', t('orch.par.warn')) : null;
-}
 const WORK_KEYS: CapKey[] = ['architecture', 'frontend', 'backend', 'testing', 'review', 'images', 'audioVideo', 'research', 'docs'];
 const isOrch = (it: Item) => it.agent === 'orchestrator';
-const newOrch = (): OrchConfig => ({ lead: 'auto', workers: 'auto', approvePlan: false, isolation: 'auto', test: null });
+const newOrch = (mode: OrchConfig['mode'] = 'orchestra', lead: OrchConfig['lead'] = 'auto'): OrchConfig =>
+  ({ mode, lead, workers: mode === 'swarm' ? [newSwarmWorker()] : 'auto', approvePlan: false, isolation: 'auto', test: null });
+/** A swarm is one model in several copies. */
+const newSwarmWorker = (): OrchWorker => ({ agent: firstUsable(), model: null, effort: null, count: 0, capability: null });
 const firstUsable = (): Agent => AGENTS.find((a) => capUsable(settings, a)) ?? 'claude';
 
 /** The block as the Rust side writes it (model/effort may be missing) made into a complete config. */
@@ -1610,10 +1607,14 @@ function orchOf(raw: unknown): OrchConfig {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pick = (v: any): OrchPick => ({ agent: AGENTS.includes(v?.agent) ? v.agent : 'claude', model: v?.model ?? null, effort: v?.effort ?? null });
+  // a block from before 0.8 has no mode: copies of one model were a swarm
+  const only = Array.isArray(r.workers) && r.workers.length === 1 ? r.workers[0] : null;
+  const mode = r.mode === 'swarm' || (r.mode !== 'orchestra' && only && Number(only.count) > 1 && !only.capability) ? 'swarm' : 'orchestra';
   return {
+    mode,
     lead: r.lead && typeof r.lead === 'object' ? pick(r.lead) : 'auto',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    workers: Array.isArray(r.workers) && r.workers.length ? r.workers.map((w: any) => ({ ...pick(w), count: Math.min(PARALLEL_CHOICES[PARALLEL_CHOICES.length - 1], Math.max(1, Number(w.count) || 1)), capability: w.capability ?? null })) : 'auto',
+    workers: Array.isArray(r.workers) && r.workers.length ? r.workers.map((w: any) => ({ ...pick(w), count: Math.max(0, Number(w.count ?? 1) || 0), capability: w.capability ?? null })) : 'auto',
     approvePlan: !!r.approvePlan,
     isolation: r.isolation === 'shared' ? 'shared' : 'auto',
     test: typeof r.test === 'string' && r.test.trim() ? r.test : null,
@@ -1640,10 +1641,11 @@ function pickName(p: PreviewPick): string {
   return [AGENT_NAME[p.agent], capModelName(p.agent, p.model ?? null), effort].filter(Boolean).join(' · ');
 }
 
-/** The orchestrator's settings in the new-job panel and in a job's panel. `persist` saves the config after a change. */
+/** The settings of an orchestration or a swarm in the new-job panel and in a job's panel. `persist` saves the config after a change. */
 function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HTMLElement {
   const host = el('div', 'orch-editor');
   let paints: ((p: OrchPreview) => void)[] = [];
+  let advanced = cfg.approvePlan || cfg.isolation !== 'auto' || !!cfg.test;
   const commit = () => { persist(); draw(); };
   const fixEffort = (x: OrchPick) => { if (x.effort && !modelEfforts(x.agent, x.model).includes(x.effort)) x.effort = null; };
 
@@ -1697,34 +1699,54 @@ function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HT
     if (!list) { sec.append(el('p', 'pick-desc', t('orch.autoWorkersDesc'))); return sec; }
     const rows = el('div', 'orch-rows');
     list.forEach((w, i) => {
-      const stepper = el('div', 'stepper');
-      const dec = el('button', '', '−'); dec.title = t('orch.fewer'); dec.disabled = w.count <= 1;
-      const inc = el('button', '', '+'); inc.title = t('orch.more'); inc.disabled = w.count >= maxWorkerCount();
-      const num = el('span', 'count', `×${w.count}`); num.title = t('orch.countTip');
-      dec.onclick = () => { w.count -= 1; commit(); };
-      inc.onclick = () => { w.count += 1; commit(); };
-      stepper.append(dec, num, inc);
       const cap = el('select', 'role-select'); cap.title = t('orch.capTip');
       cap.append(new Option(t('orch.anyWork'), ''));
       for (const k of WORK_KEYS) cap.append(new Option(t(`caps.${k}` as MessageKey), k));
       cap.value = w.capability ?? '';
       cap.onchange = () => { w.capability = (cap.value || null) as CapKey | null; persist(); };
-      const r = pickRow(w, [stepper, cap], () => { list.splice(i, 1); if (!list.length) cfg.workers = 'auto'; commit(); });
+      const r = pickRow(w, [cap], () => { list.splice(i, 1); if (!list.length) cfg.workers = 'auto'; commit(); });
       rows.append(r.row);
       paints.push((p) => r.paint(p.workers[i]));
     });
-    const total = list.reduce((n, w) => n + w.count, 0);
     const add = el('button', 'btn-sm', t('orch.addWorker'));
     add.onclick = () => { list.push({ agent: firstUsable(), model: null, effort: null, count: 1, capability: null }); commit(); };
-    const foot = el('div', 'orch-foot'); foot.append(add, el('span', 'muted small', tp('orch.poolTotal', total)), infoTip(parallelInfo()));
+    const foot = el('div', 'orch-foot'); foot.append(add);
     sec.append(rows, foot);
-    const warn = parallelWarn();
-    if (warn) sec.append(warn);
     return sec;
   };
 
+  /** A swarm: one model and how many copies of it work at the same time. */
+  const swarmBlock = () => {
+    if (cfg.workers === 'auto') cfg.workers = [newSwarmWorker()];
+    const w = cfg.workers[0];
+    const sec = el('section', 'pick');
+    const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('swarm.model')), el('span', 'muted small', t('swarm.modelHint')));
+    const r = pickRow(w, [], null);
+    paints.push((p) => r.paint(p.workers[0]));
+    sec.append(h, r.row);
+    const copies = optionRow(t('swarm.copies'), w.count ? tp('orch.poolTotal', w.count) : t('swarm.autoHint'), (o) => {
+      o.append(opt(t('swarm.auto'), !w.count, null, () => { if (w.count) { w.count = 0; commit(); } }));
+      o.append(opt(t('swarm.pick'), !!w.count, null, () => { if (!w.count) { w.count = 3; commit(); } }));
+      if (!w.count) return;
+      const stepper = el('div', 'stepper');
+      const dec = el('button', '', '−'); dec.title = t('orch.fewer'); dec.disabled = w.count <= 1;
+      const inc = el('button', '', '+'); inc.title = t('orch.more'); inc.disabled = w.count >= MAX_COPIES;
+      const num = el('span', 'count', `×${w.count}`); num.title = t('orch.countTip');
+      dec.onclick = () => { w.count -= 1; commit(); };
+      inc.onclick = () => { w.count += 1; commit(); };
+      stepper.append(dec, num, inc);
+      o.append(stepper, infoTip(parallelInfo()));
+    });
+    if (w.count > 6) copies.append(el('div', 'muted small parallel-warn', t('orch.par.warn')));
+    const box = el('div', 'orch-options'); box.append(sec, copies);
+    return box;
+  };
+
   const optionsBlock = () => {
+    const box = el('details', 'orch-advanced'); box.open = advanced;
+    box.ontoggle = () => { advanced = box.open; };
     const sec = el('div', 'orch-options');
+    box.append(el('summary', '', t('orch.advanced')), sec);
     const ap = el('div', 'orch-opt');
     const text = el('div', 'set-text'); text.append(el('div', 'set-label', t('orch.approve')), el('div', 'set-desc', t('orch.approveHint')));
     ap.append(text, toggle(cfg.approvePlan, t('orch.approve'), (v) => { cfg.approvePlan = v; commit(); }));
@@ -1738,12 +1760,12 @@ function orchEditor(cfg: OrchConfig, editable: boolean, persist: () => void): HT
       input.onchange = () => { cfg.test = input.value.trim() || null; persist(); };
       o.append(input);
     }));
-    return sec;
+    return box;
   };
 
   function draw() {
     paints = [];
-    host.replaceChildren(leadBlock(), workersBlock(), optionsBlock());
+    host.replaceChildren(...(cfg.mode === 'swarm' ? [leadBlock(), swarmBlock()] : [leadBlock(), workersBlock(), optionsBlock()]));
     if (!editable) host.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>('button, select, input').forEach((n) => (n.disabled = true));
     void orchPreview(cfg).then((p) => { if (p) paints.forEach((f) => f(p)); });
   }
@@ -1816,7 +1838,7 @@ function taskCard(tk: OrchTask): HTMLElement {
 
 function paintOrchRun(sec: HTMLElement, it: Item, st: OrchState | null) {
   sec.replaceChildren();
-  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t('orch.run.cap')));
+  const h = el('div', 'pick-head'); h.append(el('span', 'cap', t(orchOf(it.orchestra).mode === 'swarm' ? 'mode.swarm' : 'orch.run.cap')));
   if (st) { const b = el('span', `badge ${PHASE_BADGE[st.phase]}`); b.append(el('span', '', phaseText(st.phase))); h.append(b); }
   sec.append(h);
   sec.dataset.live = st && PHASE_LIVE.includes(st.phase) ? '1' : '';
@@ -1979,9 +2001,9 @@ async function openPlanFor(it: Item) {
 
 /** A report line for a finished orchestrator job. */
 interface OrchSummary { tasks: number; done: number; failed: number; merged: number; waves: number; repair_rounds: number; branch: string | null; tests_ok: boolean | null; review_ok: boolean | null; agents: Agent[] }
-function orchReport(o: OrchSummary): HTMLElement {
+function orchReport(o: OrchSummary, swarm: boolean): HTMLElement {
   const row = el('div', 'agent-sum orch');
-  const head = el('div', 'agent-sum-head'); head.append(el('i', 'dot orch'), el('strong', '', t('orch.name')));
+  const head = el('div', 'agent-sum-head'); head.append(el('i', 'dot orch'), el('strong', '', t(swarm ? 'mode.swarm' : 'orch.name')));
   const ul = el('ul', 'agent-sum-list');
   const parts = [t('orch.report.tasks', { done: o.done, tasks: o.tasks, waves: o.waves, merged: o.merged })];
   if (o.failed) parts.push(tp('orch.report.failed', o.failed));
@@ -2199,7 +2221,8 @@ function openComposer() {
     void addDraftFiles(saved);
   };
   const tools = el('div', 'opts');
-  const fromFile = el('button', '', t('composer.fromFile')); fromFile.title = t('composer.fromFileTip');
+  const fromFile = el('button', 'from-file'); fromFile.title = t('composer.fromFileTip');
+  fromFile.append(el('span', '', t('composer.fromFile')), el('span', 'exts', 'md · txt · docx · pdf'));
   fromFile.onclick = async () => {
     const picked = await open({ multiple: true, title: t('composer.pickTitle'), filters: [{ name: t('dialog.promptFilter'), extensions: PROMPT_EXTS }] });
     await addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
@@ -2247,21 +2270,23 @@ function openComposer() {
   }));
   body.append(as);
 
-  // agent: Codex or Claude alone (model, effort here), or a team (lead and roles in EKİP)
+  // how: one model (agent, model, effort here), a team, a swarm or an orchestration
   const list = models?.[draft.agent] ?? [];
-  body.append(optionRow(t('agent.cap'), draft.orch ? t('agent.hintOrch') : draft.team ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
+  const mode: JobMode = draft.orch ? draft.orchestra.mode : draft.team ? 'team' : 'solo';
+  body.append(modeRow(mode, (m) => {
+    draft.team = m === 'team'; draft.orch = m === 'swarm' || m === 'orchestra'; draft.chosen = m !== 'solo';
+    if ((m === 'swarm' || m === 'orchestra') && draft.orchestra.mode !== m) draft.orchestra = newOrch(m, draft.orchestra.lead);
+    keepDraft(); openComposer();
+  }));
+  if (mode === 'solo') body.append(optionRow(t('agent.cap'), t('agent.hintSolo'), (o) => {
     for (const a of AGENTS) {
-      o.append(agentOpt(a, draft.chosen && !draft.team && !draft.orch && draft.agent === a, () => {
-        if (draft.chosen && !draft.team && !draft.orch && draft.agent === a) return;
+      o.append(agentOpt(a, draft.chosen && draft.agent === a, () => {
+        if (draft.chosen && draft.agent === a) return;
         if (draft.agent !== a) { draft.model = null; draft.effort = null; }
-        draft.agent = a; draft.team = false; draft.orch = false; draft.chosen = true; keepDraft(); openComposer();
+        draft.agent = a; draft.chosen = true; keepDraft(); openComposer();
       }));
     }
-    o.append(orchOpt(draft.orch, () => { if (!draft.orch) { draft.orch = true; draft.team = false; draft.chosen = true; keepDraft(); openComposer(); } }));
-    const team = opt(t('agent.team'), draft.team, null, () => { if (!draft.team) { draft.team = true; draft.orch = false; draft.chosen = true; keepDraft(); openComposer(); } }, t('agent.teamTip'));
-    team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
-    o.append(team);
-    if (draft.team || draft.orch || !draft.chosen) return;
+    if (!draft.chosen) return;
     const model = modelSelect(draft.agent, draft.model, (m) => {
       draft.model = m; const info = list.find((x) => x.id === m); if (draft.effort && !info?.efforts.includes(draft.effort)) draft.effort = null; keepDraft(); openComposer();
     });
@@ -2331,11 +2356,23 @@ function openComposer() {
   if (!keepScroll) ta.focus();
 }
 
-/** The "Orchestrator" choice: neutral colours, a ring of the three agent colours as its dot. */
-function orchOpt(selected: boolean, onPick: () => void) {
-  const b = opt(t('orch.name'), selected, null, onPick, t('orch.tip'));
-  b.classList.add('orch-opt'); b.prepend(el('i', 'dot orch'));
-  return b;
+/** How a job is done: one model, a team with roles, copies of one model, or a lead with different workers. */
+type JobMode = 'solo' | 'team' | 'swarm' | 'orchestra';
+function modeRow(current: JobMode, onPick: (m: JobMode) => void): HTMLElement {
+  const modes: [JobMode, MessageKey, MessageKey, string][] = [
+    ['solo', 'mode.solo', 'mode.soloHint', ''], ['team', 'agent.team', 'agent.hintTeam', 'team'],
+    ['swarm', 'mode.swarm', 'mode.swarmHint', 'orch'], ['orchestra', 'orch.run.cap', 'agent.hintOrch', 'orch'],
+  ];
+  const row = optionRow(t('mode.cap'), t(modes.find((m) => m[0] === current)![2]), (o) => {
+    for (const [m, name, hint, dot] of modes) {
+      const b = opt(t(name), m === current, null, () => { if (m !== current) onPick(m); }, t(hint));
+      b.classList.add(m === 'team' ? 'team-opt' : 'orch-opt');
+      if (dot) b.prepend(el('i', `dot ${dot}`));
+      o.append(b);
+    }
+  });
+  row.classList.add('mode-row');
+  return row;
 }
 function optionRow(label: string, hint: string | null, build: (host: HTMLElement) => void) {
   const sec = el('section', 'pick');
@@ -2396,30 +2433,29 @@ function openDrawer(it: Item) {
   const inOrch = isOrch(it);
   const inTeam = !inOrch && (!!it.team?.roles.length || teamMode.has(it.id));
   if (inOrch) body.prepend(orchRunSection(it));
-  body.append(optionRow(t('agent.cap'), inOrch ? t('agent.hintOrch') : inTeam ? t('agent.hintTeam') : t('agent.hintSolo'), (o) => {
-    for (const a of AGENTS) {
-      o.append(agentOpt(a, !inTeam && !inOrch && agent === a, () => {
-        if (!editable || (!inTeam && !inOrch && agent === a)) return;
-        if (inOrch) { void savePatch(it, { agent: a, model: null, effort: null, team: null, orchestra: null }); return; }
-        teamMode.delete(it.id);
-        if (it.team?.roles.length) teamStash.set(it.id, it.team.roles.map((r) => ({ ...r })));   // back if "Ekip" is picked again
-        const same = agent === a;   // models differ per agent
-        void savePatch(it, { agent: a, model: same ? it.model : null, effort: same ? it.effort : null, team: null });
-      }));
-    }
-    o.append(orchOpt(inOrch, () => {
-      if (!editable || inOrch) return;
-      teamMode.delete(it.id);
-      void savePatch(it, { agent: 'orchestrator', model: null, effort: null, team: null, orchestra: newOrch() });
-    }));
-    const team = opt(t('agent.team'), inTeam, null, () => {
-      if (!editable || inTeam) return;
+  const mode: JobMode = inOrch ? orchOf(it.orchestra).mode : inTeam ? 'team' : 'solo';
+  body.append(modeRow(mode, (m) => {
+    if (!editable) return;
+    teamMode.delete(it.id);
+    if (it.team?.roles.length) teamStash.set(it.id, it.team.roles.map((r) => ({ ...r })));   // back if "Team" is picked again
+    if (m === 'swarm' || m === 'orchestra') {
+      void savePatch(it, { agent: 'orchestrator', model: null, effort: null, team: null, orchestra: newOrch(m, inOrch ? orchOf(it.orchestra).lead : 'auto') });
+    } else if (m === 'team') {
       teamMode.add(it.id);
       const back = teamStash.get(it.id);
-      if (back?.length) void savePatch(it, { team: { roles: back } }); else reopenDrawer();
-    }, t('agent.teamTip'));
-    team.classList.add('team-opt'); team.prepend(el('i', 'dot team'));
-    o.append(team);
+      if (inOrch) void savePatch(it, { agent: firstUsable(), model: null, effort: null, team: back?.length ? { roles: back } : null, orchestra: null });
+      else if (back?.length) void savePatch(it, { team: { roles: back } });
+      else reopenDrawer();
+    } else if (inOrch) {
+      void savePatch(it, { agent: firstUsable(), model: null, effort: null, team: null, orchestra: null });
+    } else if (it.team?.roles.length) {
+      void savePatch(it, { team: null });
+    } else reopenDrawer();
+  }));
+  if (mode === 'solo') body.append(optionRow(t('agent.cap'), t('agent.hintSolo'), (o) => {
+    for (const a of AGENTS) {
+      o.append(agentOpt(a, agent === a, () => { if (editable && agent !== a) void savePatch(it, { agent: a, model: null, effort: null }); }));
+    }
   }));
 
   if (inOrch) {
@@ -2638,7 +2674,7 @@ interface Settings {
   dictation: { model: 'base' | 'small' };
   appearance: { theme: ThemeChoice; language: 'system' | Lang };
   agents: Record<Agent, AgentSettings>;
-  team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; maxParallel: number; orchestraMaxParallel: number };
+  team: { roleBlockUsed: number; roleFallback: 'leadDoesIt' | 'otherRole'; fallbackLeadUsed: number; };
   planner: { switchBelowLeft: number };
   capabilities: Partial<Record<CapKey, CapPick[]>>;
   guide: { welcomeSeen: boolean; jobCreated: boolean; started: boolean; finished: boolean };
@@ -2656,7 +2692,7 @@ function defaultSettings(): Settings {
     dictation: { model: 'base' },
     appearance: { theme: storedTheme(), language: 'system' },
     agents: { codex: agentDefaults(true), claude: agentDefaults(true), antigravity: agentDefaults(true) },
-    team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90, maxParallel: 0, orchestraMaxParallel: 6 },
+    team: { roleBlockUsed: 90, roleFallback: 'leadDoesIt', fallbackLeadUsed: 90 },
     planner: { switchBelowLeft: 25 },
     capabilities: {},
     guide: { welcomeSeen: false, jobCreated: false, started: false, finished: false },
@@ -2992,11 +3028,6 @@ function showSettings() {
       tm.append(setLine(t('settings.team.limit'), t('settings.team.limitDesc'), numBox(st.team.roleBlockUsed, 50, 100, (v) => (st.team.roleBlockUsed = v))));
       tm.append(setLine(t('settings.team.out'), t('settings.team.outDesc'),
         choice([['leadDoesIt', t('settings.team.leadDoes')], ['otherRole', t('settings.team.otherRole')]] as ['leadDoesIt' | 'otherRole', string][], st.team.roleFallback, (v) => { st.team.roleFallback = v; draw(); })));
-      const op = el('div', 'par-control');
-      op.append(choice(PARALLEL_CHOICES.map((n) => [String(n), String(n)] as [string, string]), String(st.team.orchestraMaxParallel), (v) => { st.team.orchestraMaxParallel = Number(v); draw(); }), infoTip(parallelInfo()));
-      tm.append(setLine(t('orch.par.label'), t('orch.par.desc'), op));
-      if (st.team.orchestraMaxParallel > 6) tm.append(el('div', 'muted small parallel-warn', t('orch.par.warn')));
-      tm.append(setLine(t('settings.team.maxParallel'), t('settings.team.maxParallelDesc'), numBox(st.team.maxParallel, 0, 8, (v) => (st.team.maxParallel = v), false, '', t('settings.team.noLimit'))));
       const l = group(t('settings.team.leadCap'));
       const leadOn = st.team.fallbackLeadUsed < 100;
       l.append(setLine(t('settings.team.backup'), t('settings.team.backupDesc'),
@@ -3200,7 +3231,13 @@ function render(s: Snapshot) {
   $('ring-fill').style.opacity = pct ? '1' : '0';   // a round cap would draw a dot at 0%
   const running = s.items.filter((i) => i.state === 'running');
   // only while something runs: the ring and the count say the rest
-  $('now-text').textContent = running.length ? t('progress.now', { titles: running.map((r) => r.title).join(' · ') }) : '';
+  const now = $('now-text');
+  now.replaceChildren();
+  if (running.length) {
+    now.append(el('span', 'now-cap', t('progress.now')), el('span', 'now-title', running[0].title));
+    if (running.length > 1) now.append(el('span', 'now-cap', tp('progress.more', running.length - 1)));
+    now.title = running.map((r) => r.title).join('\n');
+  }
 
   const count = (a: Agent) => waiting.filter((i) => i.agentEffective === a).length;
   renderQuota($('quota-codex'), 'codex', s.quota.codex, count('codex'));
@@ -3410,20 +3447,24 @@ async function main() {
   if (demoOpen?.dialog === 'team') window.setTimeout(() => document.querySelector('.drawer .team .lead-row')?.scrollIntoView({ block: 'start' }), 1500);
   else if (demoOpen?.dialog === 'suggest' || demoOpen?.dialog === 'suggest-edit') window.setTimeout(() => document.querySelector('.drawer .suggest-btn')?.scrollIntoView({ block: 'start' }), 2500);
   else if (demoOpen?.dialog === 'new') { await loadModels(); openComposer(); }
-  else if (demoOpen?.dialog === 'orchestra') {
+  else if (demoOpen?.dialog === 'orchestra' || demoOpen?.dialog === 'swarm') {
     // the new-job panel with the orchestrator and a mixed pool (screenshots only)
     await loadModels();
-    draft = { ...emptyDraft(), orch: true, chosen: true, title: t('demo.orch.title'), prompt: t('demo.orch.prompt'), orchestra: {
-      lead: { agent: 'claude', model: 'opus', effort: 'high' },
+    draft = { ...emptyDraft(), orch: true, chosen: true, title: t('demo.orch.title'), prompt: t('demo.orch.prompt'), orchestra: demoOpen.dialog === 'swarm' ? {
+      mode: 'swarm', lead: { agent: 'claude', model: 'opus', effort: null },
+      workers: [{ agent: 'antigravity', model: 'gemini-4-neon', effort: null, count: 0, capability: null }],
+      approvePlan: false, isolation: 'auto', test: null,
+    } : {
+      mode: 'orchestra', lead: { agent: 'claude', model: 'opus', effort: 'high' },
       workers: [
         { agent: 'codex', model: 'gpt-6.2-sol', effort: null, count: 1, capability: 'frontend' },
-        { agent: 'codex', model: 'gpt-6.1-terra', effort: null, count: 3, capability: null },
-        { agent: 'antigravity', model: 'gemini-4-hydrogen', effort: null, count: 2, capability: 'testing' },
+        { agent: 'codex', model: 'gpt-6.1-terra', effort: null, count: 1, capability: null },
+        { agent: 'antigravity', model: 'gemini-4-hydrogen', effort: null, count: 1, capability: 'testing' },
       ],
       approvePlan: true, isolation: 'auto', test: 'npm test',
     } };
     openComposer();
-    window.setTimeout(() => document.querySelector('.drawer .orch-editor')?.scrollIntoView({ block: 'start' }), 1500);
+    window.setTimeout(() => document.querySelector('.drawer .mode-row')?.scrollIntoView({ block: 'start' }), 1500);
   }
   else if (demoOpen?.dialog === 'plan') {
     const it = snap?.items.find((i) => i.phase === 'awaitingApproval');

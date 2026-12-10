@@ -221,7 +221,19 @@ pub struct PoolLine {
     pub good_for: Vec<Capability>,
 }
 
-pub fn planning_prompt(goal: &str, pool: &[PoolLine], git: bool) -> String {
+/// How the goal is cut into tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// As few tasks as the goal needs (different workers).
+    ByGoal,
+    /// A swarm of a given number of copies.
+    Wide,
+    /// A swarm whose size the lead chooses by the size of the goal.
+    WideBySize,
+}
+
+/// `slots`: how many tasks can run at once.
+pub fn planning_prompt(goal: &str, pool: &[PoolLine], slots: u32, cut: Cut, git: bool) -> String {
     let mut s = format!(
         "{MARK_PLAN}. You lead a team of AI coding agents (the workers) on the goal below. Nobody is watching: do not \
 ask questions. Your job now is ONLY to plan: read the project as needed, but do not change any file.\n\nWorkers \
@@ -232,7 +244,28 @@ available (several tasks of the same worker may run at the same time):\n"
         s.push_str(&format!("- {} ×{}{}\n", p.who, p.count, if caps.is_empty() { String::new() } else { format!(" — good for: {caps}") }));
     }
     let caps = Capability::ALL.iter().map(|c| c.key()).collect::<Vec<_>>().join(" | ");
-    let slots = pool.iter().map(|p| p.count).sum::<u32>().clamp(1, super::HARD_MAX);
+    let slots = slots.clamp(1, super::HARD_MAX);
+    let size_rule = match cut {
+        Cut::WideBySize => format!(
+            "- This is a swarm: copies of the same worker that work side by side to save time. You choose how many by the size \
+of the goal: a small goal (one file or one topic) is ONE task; a medium goal gets 2-3 tasks side by side; a large, \
+detailed goal 4-{slots} side by side. Tasks that run side by side own different files. When the parts need a common \
+base first (a contract, shared styles, a data model), make that one small task and start the rest after it. Never add \
+tasks only to use more copies."
+        ),
+        Cut::Wide => format!(
+            "- This is a swarm: {slots} copies of the same worker, meant to save time. Look for parts that can be done \
+side by side and give the copies about {slots} tasks at once that own different files. When the parts need a common \
+base first (a contract, shared styles, a data model), make that one small task and start the rest after it. Do not \
+make up work to keep everyone busy: a goal that cannot be split stays ONE task."
+        ),
+        Cut::ByGoal => format!(
+            "- Size the plan to the goal, not to the team. A small goal (one file or one topic) is ONE task; a medium goal is \
+2-4 tasks; a large goal 5-15 tasks, which run a few at a time ({slots} at once). Extra tasks cost quota and review \
+time, and tightly coupled or step-by-step work gets worse when split: split only parts that can really run side by \
+side without touching the same files."
+        ),
+    };
     s.push_str(&format!(
         "\nRules:\n\
 - Split the goal into tasks. Every task is self-contained: the worker does not see this conversation or the other \
@@ -243,10 +276,7 @@ the graph shallow: as much as possible in parallel.\n\
 - \"capability\" is the kind of work: {caps}. Use review/research only for read-only tasks.\n\
 - \"size\" is \"s\", \"m\" or \"l\" (how long one worker needs). Keep every task finishable in one run.\n\
 - Image generation: at most 6-8 images per task; split a longer series over several tasks and say what must vary as well as what must match.\n\
-- Size the plan to the goal, not to the team. A small goal (one file or one topic) is ONE task; a medium goal is \
-2-4 tasks; a large goal 5-15 tasks, which run a few at a time ({slots} at once). Extra tasks cost quota and review \
-time, and tightly coupled or step-by-step work gets worse when split: split only parts that can really run side by \
-side without touching the same files.\n\
+{size_rule}\n\
 - Put changes to shared files (registries, routers, settings, lock files, package manifests) into one task of their \
 own, usually last, instead of letting parallel tasks touch them.\n\
 - Optionally add \"test\": a shell command that checks the finished project.\n\n\
@@ -395,7 +425,10 @@ mod tests {
     #[test]
     fn prompts_carry_their_marks() {
         let pool = [PoolLine { who: "Claude · sonnet · balanced".into(), count: 2, good_for: vec![Capability::Testing] }];
-        let p = planning_prompt("build it", &pool, true);
+        let p = planning_prompt("build it", &pool, 2, Cut::Wide, true);
+        assert!(p.contains("This is a swarm: 2 copies") && !p.contains("Size the plan to the goal"));
+        assert!(planning_prompt("build it", &pool, 3, Cut::ByGoal, true).contains("(3 at once)"));
+        assert!(planning_prompt("build it", &pool, 6, Cut::WideBySize, true).contains("goal 4-6 side by side"));
         assert!(p.starts_with(MARK_PLAN) && p.contains("×2") && p.contains("GOAL:\nbuild it"));
         assert!(repair_prompt("boom").contains("boom"));
         let tp = task_prompt(&TaskPrompt { id: "t1", capability: Capability::Docs, goal: "g", prompt: "p", files: &[], inputs: &[], read_only: true, isolated: true, extra: "" });

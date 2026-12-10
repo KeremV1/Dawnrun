@@ -30,7 +30,7 @@ fn missing_file_gives_todays_defaults() {
     }
     assert!(s.agent("codex").unwrap().enabled && s.agent("claude").unwrap().enabled);
     assert!(s.agent("nobody").is_none());
-    assert_eq!((s.team.role_block_used, s.team.fallback_lead_used, s.team.max_parallel), (90.0, 90.0, 0));
+    assert_eq!((s.team.role_block_used, s.team.fallback_lead_used), (90.0, 90.0));
     assert_eq!(s.team.role_fallback, "leadDoesIt");
     assert_eq!(s.planner.switch_below_left, 25.0);
 }
@@ -148,11 +148,10 @@ fn language_accepts_system_and_the_seven_codes() {
 }
 
 #[test]
-fn orchestra_parallel_snaps_down_to_an_offered_value() {
+fn the_parallel_limits_of_older_settings_files_are_ignored() {
     let (_t, qp) = qp();
-    assert_eq!(Settings::load(&qp).team.orchestra_max_parallel, 6);
-    for (given, want) in [(0, 1), (2, 1), (3, 3), (5, 3), (7, 6), (13, 12), (24, 24), (99, 24)] {
-        std::fs::write(&qp.settings, json!({"team": {"orchestraMaxParallel": given}}).to_string()).unwrap();
-        assert_eq!(Settings::load(&qp).team.orchestra_max_parallel, want, "{given}");
-    }
+    std::fs::write(&qp.settings, json!({"team": {"maxParallel": 1, "orchestraMaxParallel": 24, "roleBlockUsed": 80}}).to_string()).unwrap();
+    let s = Settings::load(&qp);
+    assert_eq!(s.team.role_block_used, 80.0);
+    assert!(!serde_json::to_string(&s).unwrap().contains("axParallel"), "and are not written back");
 }

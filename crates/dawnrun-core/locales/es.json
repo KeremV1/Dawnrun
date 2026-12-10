@@ -123,6 +123,7 @@
   "status.version_failed": "Encontrado, pero no informó su versión.",
   "status.not_signed_in": "Sin sesión iniciada. Inicia sesión una vez en la terminal, en la extensión del editor o en la aplicación.",
   "status.no_plan": "Sesión iniciada, pero la cuenta no tiene un plan de pago. Claude Code necesita Pro, Max, Team o Enterprise, o facturación por API.",
+  "orchestra.name_swarm": "Enjambre",
   "orchestra.name": "Orquestador",
   "orchestra.how_git": "rama propia {branch}",
   "orchestra.how_shared": "carpeta compartida",

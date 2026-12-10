@@ -17,6 +17,7 @@ use super::gitiso::{self, MergeResult, Repo};
 use super::plan::{self, Issue, Plan, TaskPrompt};
 use super::routing::{self, Assign, Choice, Ctx, Layout};
 use super::schedule::{self, Node, Scheduler, TaskStatus};
+use super::AUTO_PARALLEL;
 use super::state::{approval_file, job_dir, plan_file, read_state, OrchestraState, Phase, ReviewState, Store, TaskKind, TaskState, TestState};
 use super::{Isolation, Lead, Orchestra};
 use crate::agents::{self, Exit, Launcher, RunResult, RunSpec};
@@ -34,8 +35,6 @@ pub const THREAD: &str = "orchestrator";
 pub const MAX_REPAIR_ROUNDS: u32 = 2;
 /// Conflict fixes per task.
 pub const MAX_CONFLICT_ROUNDS: u32 = 2;
-/// Workers at the same time with an automatic pool ("three focused teammates often outperform five scattered ones").
-const AUTO_PARALLEL: usize = 3;
 
 pub type RunFn = Arc<dyn Fn(Agent, &RunSpec) -> RunResult + Send + Sync>;
 pub type LauncherFn = Arc<dyn Fn(&str) -> Option<Launcher> + Send + Sync>;
@@ -294,7 +293,7 @@ fn go(env: Env) -> RunResult {
         }
         normalize_for_resume(&mut st, repo.is_some());
     }
-    let layout = Layout::new(&env.config.workers, lead, &models);
+    let layout = Layout::new(&env.config, lead, &models);
     // image work: Codex's Free plan cannot generate images
     let image_block = Mutex::new(if (env.codex_free)() { vec![Agent::Codex] } else { Vec::new() });
     let core = Arc::new(Core { store: Store::new(qp.clone(), st), repo, integ, layout, env, attempt: AtomicU32::new(0), image_block });
@@ -488,8 +487,8 @@ impl Core {
         self.store.update(|s| s.phase = Phase::Planning);
         let (av, models, profiles) = self.avail();
         let ctx = Ctx { profiles: &profiles, av: &av, models: &models };
-        let lines = routing::pool_lines(&self.layout, &ctx, AUTO_PARALLEL as u32);
-        let first = plan::planning_prompt(&self.env.goal, &lines, self.repo.is_some());
+        let lines = routing::pool_lines(&self.layout, &ctx, AUTO_PARALLEL);
+        let first = plan::planning_prompt(&self.env.goal, &lines, self.slots() as u32, self.env.config.cut(), self.repo.is_some());
         self.event(self.lead().agent, tf("orchestra.event_planning", &[("title", self.title()), ("lead", &who(self.lead()))]));
         let mut prompt = first.clone();
         let mut thread = None;
@@ -566,10 +565,14 @@ impl Core {
         self.env.config.test.clone().or_else(|| self.store.get().plan.and_then(|p| p.test))
     }
 
+    /// How many tasks may run at the same time.
+    fn slots(&self) -> usize {
+        schedule::total_limit(self.layout.pool_total())
+    }
+
     fn scheduler(&self) -> Scheduler {
         let s = self.store.get();
-        let settings = Settings::load(self.qp());
-        let total = schedule::total_limit(settings.team.max_parallel, self.layout.pool_total(), AUTO_PARALLEL, settings.team.orchestra_max_parallel);
+        let total = self.slots();
         let nodes = s
             .tasks
             .iter()

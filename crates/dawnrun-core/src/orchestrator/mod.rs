@@ -37,12 +37,11 @@ pub fn is_orchestrator_name(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case(AGENT_NAME)
 }
 
-/// A worker count is 1..=8.
-/// At most this many copies of one worker at a time. Evidence (09.12.2026 research): gains from parallel coding
-/// agents flatten at about 3-6 (Claude Code teams "start with 3-5"; Codex caps subagents at 6 by default).
-pub const MAX_COUNT: u32 = 6;
-/// The values Settings → Team offers for "agents at the same time", and the ceiling of a worker count.
-pub const PARALLEL_PRESETS: [usize; 6] = [1, 3, 6, 12, 18, 24];
+/// Tasks at the same time unless the user names a number: the plan's width decides, up to this many. Evidence
+/// (09.12.2026 research): gains from parallel coding agents flatten at about 3-6 (Claude Code teams "start with
+/// 3-5"; Codex caps subagents at 6 by default).
+pub const AUTO_PARALLEL: u32 = 6;
+/// The most copies of one worker a job may ask for.
 pub const HARD_MAX: u32 = 24;
 
 // ---------------------------------------------------------------- configuration
@@ -59,6 +58,7 @@ pub enum Lead {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worker {
     pub pick: Pick,
+    /// 0 = as many as the plan needs, up to [`AUTO_PARALLEL`].
     pub count: u32,
     /// What this worker is meant for (ranks it first for that capability).
     pub capability: Option<Capability>,
@@ -79,10 +79,22 @@ pub enum Isolation {
     Shared,
 }
 
+/// How the pool is meant. A block without it (written before 0.8) runs its worker counts as they are.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// A lead and different workers; independent tasks run side by side, worker counts do not matter.
+    Orchestra,
+    /// A lead and copies of one model; the plan is cut wide.
+    Swarm,
+}
+
 /// The `orchestra` block of a job.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Orchestra {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
     pub lead: Lead,
     pub workers: Workers,
     /// Pause after planning until the plan is approved (see [`approve_plan`]).
@@ -94,6 +106,19 @@ pub struct Orchestra {
 }
 
 impl Orchestra {
+    pub fn is_swarm(&self) -> bool {
+        self.mode == Some(Mode::Swarm)
+    }
+
+    /// How the lead should cut the plan.
+    pub(crate) fn cut(&self) -> plan::Cut {
+        match &self.workers {
+            _ if !self.is_swarm() => plan::Cut::ByGoal,
+            Workers::List(l) if l.iter().all(|w| w.count > 0) => plan::Cut::Wide,
+            _ => plan::Cut::WideBySize,
+        }
+    }
+
     /// Parses and validates a JSON block (unknown agent names are rejected).
     pub fn from_json(text: &str) -> Result<Orchestra, String> {
         let mut o: Orchestra = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
@@ -153,7 +178,7 @@ impl<'de> Deserialize<'de> for Workers {
                 let mut list = Vec::new();
                 for v in &items {
                     let pick = pick_of(v).map_err(D::Error::custom)?;
-                    let count = v.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, HARD_MAX as u64) as u32;
+                    let count = v.get("count").and_then(Value::as_u64).unwrap_or(1).min(HARD_MAX as u64) as u32;
                     let capability = match text(v, "capability") {
                         None => None,
                         Some(c) => Some(Capability::parse(&c).ok_or_else(|| D::Error::custom(format!("unknown capability \"{c}\"")))?),
@@ -241,7 +266,7 @@ pub fn preview(o: &Orchestra, av: &crate::capabilities::Availability, models: &c
         Workers::List(list) => list.iter().map(|w| preview_entry(&w.pick, av, models)).collect(),
     };
     let lead_pick = lead.as_ref().map(|l| l.instead.clone().unwrap_or_else(|| l.pick.clone())).unwrap_or_else(|| Pick::new(Agent::Claude, Some("opus"), None).resolve(models));
-    let layout = routing::Layout::new(&o.workers, lead_pick, models);
+    let layout = routing::Layout::new(o, lead_pick, models);
     let ctx = routing::Ctx { profiles, av, models };
     let routes = Capability::ALL
         .into_iter()
@@ -280,7 +305,7 @@ mod tests {
         assert_eq!(o.lead, Lead::Pick(Pick::new(Agent::Codex, None, Some("high"))));
         let Workers::List(w) = &o.workers else { panic!() };
         assert_eq!((w[0].pick.agent, w[0].count), (Agent::Antigravity, 24));
-        assert_eq!((w[1].count, w[1].capability), (1, Some(Capability::Testing)));
+        assert_eq!((w[1].count, w[1].capability), (0, Some(Capability::Testing)));
         // round trip
         assert_eq!(Orchestra::from_json(&serde_json::to_string(&o).unwrap()).unwrap(), o);
     }

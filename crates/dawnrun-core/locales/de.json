@@ -123,6 +123,7 @@
   "status.version_failed": "Gefunden, meldete aber keine Version.",
   "status.not_signed_in": "Nicht angemeldet. Melden Sie sich einmal im Terminal, in der Editor-Erweiterung oder in der App an.",
   "status.no_plan": "Angemeldet, aber das Konto hat keinen kostenpflichtigen Tarif. Claude Code braucht Pro, Max, Team oder Enterprise oder API-Abrechnung.",
+  "orchestra.name_swarm": "Schwarm",
   "orchestra.name": "Orchestrator",
   "orchestra.how_git": "eigener Branch {branch}",
   "orchestra.how_shared": "gemeinsamer Ordner",

@@ -123,6 +123,7 @@
   "status.version_failed": "Найден, но не сообщил версию.",
   "status.not_signed_in": "Вход не выполнен. Войдите один раз в терминале, в расширении редактора или в приложении.",
   "status.no_plan": "Вход выполнен, но у аккаунта нет платного тарифа. Для Claude Code нужен Pro, Max, Team или Enterprise либо оплата по API.",
+  "orchestra.name_swarm": "Рой",
   "orchestra.name": "Оркестратор",
   "orchestra.how_git": "своя ветка {branch}",
   "orchestra.how_shared": "общая папка",

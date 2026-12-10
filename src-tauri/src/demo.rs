@@ -6,7 +6,7 @@ use dawnrun_core::manifest::{Item, State};
 use dawnrun_core::orchestrator::plan::{Plan, PlanTask, Size};
 use dawnrun_core::orchestrator::schedule::TaskStatus;
 use dawnrun_core::orchestrator::state::{OrchestraState, Phase, ReviewState, TaskKind, TaskState, TestState};
-use dawnrun_core::orchestrator::{self, Isolation, Lead, Orchestra, Worker, Workers};
+use dawnrun_core::orchestrator::{self, Isolation, Lead, Mode, Orchestra, Worker, Workers};
 use dawnrun_core::queue::Agent;
 use dawnrun_core::team::{Role, Team, Template};
 use dawnrun_core::i18n::{t, tf};
@@ -309,11 +309,12 @@ pub fn agent_statuses() -> crate::AgentStatuses {
 fn demo_pool() -> Orchestra {
     let w = |agent: Agent, model: &str, count: u32, capability: Option<Capability>| Worker { pick: Pick::new(agent, Some(model), None), count, capability };
     Orchestra {
+        mode: Some(Mode::Orchestra),
         lead: Lead::Pick(Pick::new(Agent::Claude, Some("opus"), Some("high"))),
         workers: Workers::List(vec![
             w(Agent::Codex, "gpt-6.2-sol", 1, Some(Capability::Frontend)),
-            w(Agent::Codex, "gpt-6.1-terra", 3, None),
-            w(Agent::Antigravity, "gemini-4-hydrogen", 2, Some(Capability::Testing)),
+            w(Agent::Codex, "gpt-6.1-terra", 1, None),
+            w(Agent::Antigravity, "gemini-4-hydrogen", 1, Some(Capability::Testing)),
         ]),
         approve_plan: false,
         isolation: Isolation::Auto,
