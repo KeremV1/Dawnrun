@@ -222,7 +222,7 @@ If the path of your checkout contains an `&`, npm's `.bin` shims break. The npm 
 ## Roadmap
 
 - [ ] Wider testing on macOS and Linux
-- [ ] Signed installers and auto-update
+- [ ] Signed installers
 
 ## Contributing
 
