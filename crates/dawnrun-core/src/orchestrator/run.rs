@@ -286,6 +286,12 @@ fn go(env: Env) -> RunResult {
         st.integration = integ.as_ref().map(|d| d.to_string_lossy().into_owned());
     }
     if !fresh {
+        // tasks the engine was killed in: their worktrees still hold the work
+        if let (Some(r), Some(b)) = (&repo, st.branch.clone()) {
+            for t in st.tasks.iter_mut().filter(|t| t.status == TaskStatus::Running && t.kind != TaskKind::Conflict) {
+                t.partial |= r.save_partial(&r.job_root(&env.job_id).join(&t.id), &b, &partial_message(t));
+            }
+        }
         normalize_for_resume(&mut st, repo.is_some());
     }
     let layout = Layout::new(&env.config.workers, lead, &models);
@@ -317,6 +323,10 @@ fn normalize_for_resume(st: &mut OrchestraState, git: bool) {
     }
 }
 
+fn partial_message(t: &TaskState) -> String {
+    format!("{}: {} (unfinished)", t.id, t.title)
+}
+
 struct Core {
     env: Env,
     store: Store,
@@ -341,6 +351,8 @@ struct TaskRun {
     dir: Option<PathBuf>,
     /// The agent changed on the way (quota, not installed).
     moved: bool,
+    /// The task was cut short and what it did so far is kept for the next attempt.
+    partial: bool,
 }
 
 impl Core {
@@ -436,7 +448,7 @@ impl Core {
             }
         }
         let out = self.drive_inner();
-        // worktrees go whatever happened; the result branch (and a conflicted task's branch) stays
+        // worktrees go whatever happened; the result branch (and the branch of a conflicted or unfinished task) stays
         self.cleanup();
         match out {
             Ok(r) | Err(r) => r,
@@ -445,7 +457,9 @@ impl Core {
 
     fn cleanup(&self) {
         if let Some(r) = &self.repo {
-            let keep: Vec<String> = self.store.get().tasks.iter().filter(|t| t.status == TaskStatus::Failed && !t.merged).filter_map(|t| t.branch.clone()).collect();
+            let tasks = self.store.get().tasks;
+            let mut keep: Vec<String> = tasks.iter().filter(|t| t.status == TaskStatus::Failed && !t.merged).filter_map(|t| t.branch.clone()).collect();
+            keep.extend(tasks.iter().filter(|t| t.partial && !t.merged).map(|t| Repo::task_branch(&self.env.job_id, &t.id)));
             r.cleanup_job(&self.env.job_id, &keep);
             self.store.update(|s| s.integration = None);
         }
@@ -642,7 +656,7 @@ impl Core {
         std::thread::spawn(move || {
             let id = t.id.clone();
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.work(&t, pick.clone(), fix)))
-                .unwrap_or_else(|_| TaskRun { id: id.clone(), pick: pick.clone(), class: Class::Failed, summary: "the task run crashed".into(), branch: None, dir: None, moved: false });
+                .unwrap_or_else(|_| TaskRun { id: id.clone(), pick: pick.clone(), class: Class::Failed, summary: "the task run crashed".into(), branch: None, dir: None, moved: false, partial: t.partial });
             let _ = tx.send(run);
         })
     }
@@ -656,9 +670,9 @@ impl Core {
         let dir = if let (Some(repo), true) = (&self.repo, isolated) {
             let (d, b) = match fix.clone() {
                 Some((d, b, _)) => (d, b),
-                None => match repo.add_task_worktree(&self.env.job_id, &t.id, &gitiso_branch(self)) {
+                None => match if t.partial { repo.reopen_task_worktree(&self.env.job_id, &t.id, &gitiso_branch(self)) } else { repo.add_task_worktree(&self.env.job_id, &t.id, &gitiso_branch(self)) } {
                     Ok(x) => x,
-                    Err(e) => return TaskRun { id: t.id.clone(), pick: first, class: Class::Failed, summary: format!("git: {e}"), branch: None, dir: None, moved: false },
+                    Err(e) => return TaskRun { id: t.id.clone(), pick: first, class: Class::Failed, summary: format!("git: {e}"), branch: None, dir: None, moved: false, partial: t.partial },
                 },
             };
             branch = Some(b);
@@ -690,7 +704,11 @@ impl Core {
         let slug = format!("task-{}", t.id);
         let mut seq: Vec<Pick> = vec![first.clone()];
         let mut i = 0;
-        let mut note = String::new();
+        let mut note = if t.partial {
+            "An earlier attempt at this task was cut short: the folder already holds part of the work, possibly with half-written files. Check what is there, then finish the task.".to_string()
+        } else {
+            String::new()
+        };
         let (used, res, class) = loop {
             let p = seq[i].clone();
             let r = self.agent_run(&p, &dir, prompt_for(&note), &slug, None);
@@ -734,11 +752,19 @@ impl Core {
                 };
                 if let Err(e) = done {
                     class = Class::Failed;
-                    return TaskRun { id: t.id.clone(), pick: used, class, summary: format!("{summary}\n(git: {e})"), branch, dir: tdir, moved };
+                    return TaskRun { id: t.id.clone(), pick: used, class, summary: format!("{summary}\n(git: {e})"), branch, dir: tdir, moved, partial: t.partial };
                 }
             }
         }
-        TaskRun { id: t.id.clone(), pick: used, class, summary, branch, dir: tdir, moved }
+        // cut short: keep what is there for the next attempt
+        let partial = class != Class::Done
+            && !read_only
+            && fix.is_none()
+            && match (&self.repo, &tdir) {
+                (Some(repo), Some(d)) => repo.save_partial(d, &gitiso_branch(self), &partial_message(t)),
+                _ => true,
+            };
+        TaskRun { id: t.id.clone(), pick: used, class, summary, branch, dir: tdir, moved, partial }
     }
 
     fn handle_done(&self, run: TaskRun, sched: &mut Scheduler, force_lead: &mut BTreeSet<String>, fixes: &mut BTreeMap<String, (PathBuf, String, Vec<String>)>, halt: &mut Option<RunResult>) {
@@ -756,6 +782,12 @@ impl Core {
                 x.agent = Some(run.pick.agent.key().into());
                 x.model = run.pick.model.clone();
             });
+        }
+        if run.class != Class::Done {
+            self.store.task(&id, |x| x.partial = run.partial);
+            if run.partial && self.repo.is_some() {
+                self.event(agent, tf("orchestra.event_partial", &[("title", &t), ("task", &id)]));
+            }
         }
         match run.class {
             Class::Stopped => {
@@ -886,6 +918,7 @@ impl Core {
             if let Some(x) = s.tasks.iter_mut().find(|x| x.id == task.id) {
                 x.status = TaskStatus::Done;
                 x.merged = true;
+                x.partial = false;
                 x.finished = Some(now.clone());
                 x.reason = None;
             }

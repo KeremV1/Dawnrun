@@ -68,6 +68,9 @@ pub struct TaskState {
     /// What the worker reported, shortened.
     pub summary: String,
     pub attempts: u32,
+    /// An earlier attempt was cut short (quota, stop, failure) and left unfinished work: on the task's branch
+    /// (git) or in the shared folder. The next attempt goes on from it.
+    pub partial: bool,
     /// What the worker is asked to do (plan tasks: the plan's prompt).
     pub prompt: String,
     /// Extra text for the worker (conflict details, a repair's background).

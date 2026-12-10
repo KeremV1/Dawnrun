@@ -268,6 +268,26 @@ fn failed_result_exit_1() {
 }
 
 #[test]
+fn a_passing_login_error_is_tried_again() {
+    if !node_ok() {
+        return;
+    }
+    let runs = |c: &Case| std::fs::read_to_string(c.dir.join("record.jsonl")).unwrap().lines().count();
+    let mut c = Case::new("signed_out");
+    c.spec.launcher.env.push(("FAKE_LOGIN_FAILS".into(), "1".into()));
+    let r = claude::run(&c.spec);
+    assert_eq!((r.exit, r.last_message.as_str()), (Exit::Done, "Back in."));
+    assert_eq!(runs(&c), 2);
+    // really signed out: reported at once
+    let mut c = Case::new("signed_out");
+    c.spec.launcher.env.push(("FAKE_LOGGED_IN".into(), "0".into()));
+    let r = claude::run(&c.spec);
+    assert_eq!(r.exit, Exit::Failed, "{r:?}");
+    assert!(r.last_message.contains("Not logged in"), "{}", r.last_message);
+    assert_eq!(runs(&c), 1);
+}
+
+#[test]
 fn crash_exit_1() {
     if !node_ok() {
         return;

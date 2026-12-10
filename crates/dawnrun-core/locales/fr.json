@@ -135,6 +135,7 @@
   "orchestra.event_lead_does": "↪ \"{title}\" · {task}: {detail}",
   "orchestra.event_moved": "↪ \"{title}\" · {task} : {from} n'a plus de quota, {to} continue",
   "orchestra.event_retry": "↻ \"{title}\" · {task} a échoué, le chef réessaie une fois",
+  "orchestra.event_partial": "💾 \"{title}\" · {task} : le travail inachevé est conservé, le prochain essai repartira de là",
   "orchestra.event_merged": "⇉ \"{title}\" · {task} fusionnée dans {branch}",
   "orchestra.event_conflict": "⚠️ \"{title}\" · {task} entre en conflit avec d'autres travaux ({files}), une tâche de correction démarre",
   "orchestra.event_test": "🧪 \"{title}\" · tests : {result}",

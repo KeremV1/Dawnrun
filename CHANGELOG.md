@@ -16,6 +16,10 @@ All notable changes to Dawnrun are listed here. The format follows
 - A "❌ BLOCKED" line anywhere in an agent's final message counts, not only at the start.
 - A worker that finishes but reports a tool's quota error (HTTP 429, RESOURCE_EXHAUSTED) is treated as out of
   quota, so image tasks move off Antigravity when its image quota runs out.
+- Orchestrator in a git repository: what a task had done is no longer lost when it is cut short by a quota limit,
+  Stop or an error. It is kept on the task's own branch and the next try goes on from it.
+- Claude: a run that fails with "Not logged in" although the login is fine (seen when several runs start together
+  after a long wait) is tried again instead of failing the job.
 
 ## [0.7.0]
 

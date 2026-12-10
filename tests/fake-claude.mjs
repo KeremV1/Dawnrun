@@ -111,6 +111,10 @@ if (pi >= 0 && argv[pi + 1] === '.') {         // probe
       later(20, () => { result({ is_error: true, result: "You've hit your session limit · resets 3:45pm" }); process.exit(1); });
     } else if (scenario === 'fail') {
       later(20, () => { result({ subtype: 'error_max_turns', is_error: true, result: 'ran out of turns' }); process.exit(1); });
+    } else if (scenario === 'signed_out') {     // FAKE_LOGIN_FAILS=<n>: the first n runs (counted in FAKE_RECORD) say it
+      const n = fs.readFileSync(process.env.FAKE_RECORD, 'utf8').trim().split('\n').length;
+      const bad = n <= Number(process.env.FAKE_LOGIN_FAILS || 99);
+      later(20, () => { result(bad ? { is_error: true, result: 'Not logged in · Please run /login' } : { result: 'Back in.' }); process.exit(bad ? 1 : 0); });
     } else if (scenario === 'crash') {
       later(20, () => process.exit(9));
     }

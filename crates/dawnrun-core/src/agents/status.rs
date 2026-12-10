@@ -213,6 +213,11 @@ pub(crate) fn codex_plan() -> Option<String> {
     codex_plan_in(&home)
 }
 
+/// Whether Claude Code has a login (one `auth status` call, no quota). None = it did not say.
+pub fn claude_is_signed_in(launcher: &Launcher) -> Option<bool> {
+    run(launcher, &["auth", "status"], LOGIN_TIMEOUT).and_then(|o| claude_signed_in(&o))
+}
+
 /// Plan check of Claude Code alone (one `auth status` call), for the engine: Some(false) = no usable plan.
 pub fn claude_plan_ok(launcher: &Launcher) -> Option<bool> {
     run(launcher, &["auth", "status"], LOGIN_TIMEOUT).and_then(|o| claude_plan(&o).1)

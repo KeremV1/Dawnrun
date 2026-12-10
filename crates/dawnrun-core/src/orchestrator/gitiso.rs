@@ -168,6 +168,34 @@ impl Repo {
         Ok((dir, branch))
     }
 
+    /// [`add_task_worktree`](Self::add_task_worktree) on the branch an earlier attempt left unfinished work on,
+    /// brought up to date with `from`. Without such a branch a new one is cut.
+    pub fn reopen_task_worktree(&self, job: &str, task: &str, from: &str) -> Result<(PathBuf, String), String> {
+        let dir = self.job_root(job).join(task);
+        let branch = Repo::task_branch(job, task);
+        if !self.branch_exists(&branch) {
+            return self.add_task_worktree(job, task, from);
+        }
+        self.remove_worktree(&dir);
+        self.git(&self.top, &["worktree", "add", &dir.to_string_lossy(), &branch])?;
+        // a conflict with the newer work shows up again when the finished task is merged, and is handled there
+        if self.git(&dir, &["merge", "--no-edit", from]).is_err() {
+            let _ = self.git(&dir, &["merge", "--abort"]);
+        }
+        Ok((dir, branch))
+    }
+
+    /// Commits the unfinished work of a task that was cut short to its branch, so it outlives the worktree.
+    /// True when the branch then holds anything `from` does not.
+    pub fn save_partial(&self, dir: &Path, from: &str, msg: &str) -> bool {
+        // only in a real worktree: in a plain folder git would act on the user's own repository
+        if !dir.join(".git").exists() {
+            return false;
+        }
+        let _ = self.commit_all(dir, msg);
+        self.git(dir, &["rev-list", "--count", &format!("{from}..HEAD")]).is_ok_and(|n| n.trim() != "0")
+    }
+
     /// Commits everything in a worktree. Ok(true) when there was something to commit.
     pub fn commit_all(&self, dir: &Path, msg: &str) -> Result<bool, String> {
         // build and test leftovers a worker leaves behind (bytecode, installed packages) are not its work

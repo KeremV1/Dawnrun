@@ -135,6 +135,7 @@
   "orchestra.event_lead_does": "↪ \"{title}\" · {task}: {detail}",
   "orchestra.event_moved": "↪ \"{title}\" · {task}: {from} kotası bitti, {to} devam ediyor",
   "orchestra.event_retry": "↻ \"{title}\" · {task} olmadı, yönetici bir kez daha dener",
+  "orchestra.event_partial": "💾 \"{title}\" · {task}: yarım kalan iş saklandı, sonraki deneme oradan sürecek",
   "orchestra.event_merged": "⇉ \"{title}\" · {task}, {branch} dalına birleştirildi",
   "orchestra.event_conflict": "⚠️ \"{title}\" · {task} diğer işlerle çakışıyor ({files}), düzeltme görevi başlıyor",
   "orchestra.event_test": "🧪 \"{title}\" · testler {result}",

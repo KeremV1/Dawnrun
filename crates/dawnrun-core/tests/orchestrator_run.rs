@@ -494,6 +494,65 @@ fn a_quota_hit_moves_the_task_to_another_agent() {
     assert_eq!(script.seen("plan").len(), 1, "the plan is not made again");
 }
 
+/// A job of two tasks in a repository: "a" finishes, "b" writes half.txt and ends with `cut` until `good` runs
+/// were cut short, then finds its half and finishes.
+fn cut_short(cut: RunResult, cuts: usize) -> Option<(Fx, Arc<Script>, impl Fn(bool) -> RunResult)> {
+    let f = git_fx()?;
+    let script = Arc::new(Script::new(&[plan(&[("a", "backend", &[]), ("b", "backend", &["a"])])]));
+    let left = Arc::new(AtomicUsize::new(cuts));
+    let (s, l) = (script.clone(), left.clone());
+    let run: orchestrator::run::RunFn = Arc::new(move |agent, spec| {
+        if !spec.prompt.contains("DAWNRUN ORCHESTRATOR · TASK b") {
+            return s.respond(agent, spec);
+        }
+        let half = spec.cwd.join("half.txt");
+        assert_eq!(half.exists(), spec.prompt.contains("cut short"), "the prompt tells about the unfinished work");
+        assert!(spec.cwd.join("a.txt").exists());
+        if l.load(Ordering::SeqCst) > 0 {
+            l.fetch_sub(1, Ordering::SeqCst);
+            std::fs::write(&half, "half
+").unwrap();
+            return cut.clone();
+        }
+        std::fs::write(spec.cwd.join("rest.txt"), "rest
+").unwrap();
+        ok("did b")
+    });
+    let f2 = Fx { _tmp: tempfile::tempdir().unwrap(), qp: f.qp.clone(), cwd: f.cwd.clone() };
+    let s2 = script.clone();
+    let go = move |resume: bool| {
+        let only_claude = Orchestra { lead: claude_lead(), workers: Workers::List(vec![Worker { pick: Pick::new(Agent::Claude, Some("opus"), None), count: 1, capability: None }]), ..Orchestra::default() };
+        let mut e = env(&f2, only_claude, &s2, Availability::all_usable().only(&[Agent::Claude]));
+        e.run = run.clone();
+        e.resume = resume;
+        orchestrator::run_job(e)
+    };
+    Some((f, script, go))
+}
+
+#[test]
+fn unfinished_work_survives_a_quota_wait_and_a_failure() {
+    let failure = RunResult { exit: Exit::Failed, thread: None, last_message: "❌ Not logged in · Please run /login".into(), why: "error".into(), resets_at: None };
+    for (cut, first) in [(exit(Exit::QuotaLimit), Exit::QuotaLimit), (exit(Exit::Stopped), Exit::Stopped), (failure, Exit::Done)] {
+        let Some((f, script, go)) = cut_short(cut, 1) else { return };
+        let r = go(false);
+        assert!(r.exit == first || r.last_message.starts_with('❌'), "{r:?}");
+        let st = read_state(&f.qp, "job1").unwrap();
+        assert!(st.tasks[0].merged && st.tasks[1].partial && !st.tasks[1].merged, "{:?}", st.tasks[1]);
+        assert!(!f.cwd.join(".dawnrun-worktrees").exists(), "no worktree stays");
+        assert_eq!(git(&f.cwd, &["show", "dawnrun-task/job1/b:half.txt"]), "half");
+        assert!(!f.cwd.join("half.txt").exists(), "the user's folder is untouched");
+        let r = go(true);
+        assert_eq!(r.exit, Exit::Done, "{}", r.last_message);
+        let st = read_state(&f.qp, "job1").unwrap();
+        assert!(st.tasks[1].merged && !st.tasks[1].partial);
+        let files = git(&f.cwd, &["ls-tree", "-r", "--name-only", st.branch.as_deref().unwrap()]);
+        assert!(["a.txt", "half.txt", "rest.txt"].iter().all(|n| files.contains(n)), "{files}");
+        assert_eq!(git(&f.cwd, &["for-each-ref", "refs/heads/dawnrun-task"]), "", "the task branch goes after the merge");
+        assert_eq!(script.seen("plan").len(), 1);
+    }
+}
+
 #[test]
 fn a_failing_worker_is_retried_by_the_lead_once() {
     let f = fx();
@@ -584,7 +643,8 @@ fn a_stop_ends_the_run_and_cleans_the_worktrees() {
     let r = h.join().unwrap();
     assert_eq!(r.exit, Exit::Stopped);
     assert!(!f.cwd.join(".dawnrun-worktrees").exists());
-    assert!(git(&f.cwd, &["branch", "--list", "dawnrun-task/*"]).is_empty());
+    // what the stopped task had done stays on its branch for the next start
+    assert_eq!(git(&f.cwd, &["for-each-ref", "--format=%(refname:short)", "refs/heads/dawnrun-task"]), "dawnrun-task/job1/t1");
     let st = read_state(&f.qp, "job1").unwrap();
     assert!(st.tasks.iter().all(|t| t.status == dawnrun_core::orchestrator::schedule::TaskStatus::Pending));
     assert!(script.seen("task").is_empty(), "t2 never started");

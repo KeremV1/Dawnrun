@@ -416,6 +416,31 @@ fn stop_exists(spec: &RunSpec) -> bool {
 
 /// Run one prompt as one Claude Code session. Blocking.
 pub fn run(spec: &RunSpec) -> RunResult {
+    let mut r = run_once(spec);
+    for wait in LOGIN_RETRY_SECS {
+        // right after a long pause a run can fail with "Not logged in" although the login is fine (seen with two
+        // runs started in the same second): ask the CLI, which costs nothing, and try again
+        if r.exit != Exit::Failed || !says_signed_out(&r.last_message) || super::status::claude_is_signed_in(&spec.launcher) != Some(true) {
+            break;
+        }
+        let until = Instant::now() + Duration::from_secs(wait);
+        while Instant::now() < until && !stop_exists(spec) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        r = run_once(spec);
+    }
+    r
+}
+
+/// Pauses before another try when a run reports a missing login that `claude auth status` denies.
+const LOGIN_RETRY_SECS: [u64; 2] = [2, 15];
+
+fn says_signed_out(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("not logged in") || m.contains("please run /login")
+}
+
+fn run_once(spec: &RunSpec) -> RunResult {
     if let Err(e) = std::fs::create_dir_all(&spec.cwd) {
         return bad_args(format!("cannot create cwd: {e}"));
     }
