@@ -75,6 +75,8 @@ struct Script {
     active: AtomicUsize,
     peak: AtomicUsize,
     task_ms: u64,
+    /// Tasks wait until this many run side by side (at most 10 s), so a slow machine cannot change the peak.
+    meet: usize,
 }
 
 impl Script {
@@ -115,6 +117,12 @@ impl Script {
         }
         let n = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(n, Ordering::SeqCst);
+        for _ in 0..1000 {
+            if self.peak.load(Ordering::SeqCst) >= self.meet {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         if self.task_ms > 0 {
             std::thread::sleep(Duration::from_millis(self.task_ms));
         }
@@ -544,20 +552,20 @@ fn unfinished_work_survives_a_quota_wait_and_a_failure() {
 fn a_swarm_runs_its_copies_and_an_orchestra_shares_its_workers() {
     use dawnrun_core::orchestrator::Mode;
     let five = plan(&[("a", "docs", &[]), ("b", "docs", &[]), ("c", "docs", &[]), ("d", "docs", &[]), ("e", "docs", &[])]);
-    let peak = |mode: Option<Mode>, count: u32| {
+    let peak = |mode: Option<Mode>, count: u32, meet: usize| {
         let f = fx();
-        let script = Arc::new(Script { task_ms: 250, ..Script::new(std::slice::from_ref(&five)) });
+        let script = Arc::new(Script { task_ms: 100, meet, ..Script::new(std::slice::from_ref(&five)) });
         let workers = Workers::List(vec![Worker { pick: Pick::new(Agent::Claude, Some("sonnet"), None), count, capability: None }]);
         let r = orchestrator::run_job(env(&f, Orchestra { mode, lead: claude_lead(), workers, ..Orchestra::default() }, &script, Availability::all_usable()));
         assert_eq!(r.exit, Exit::Done, "{}", r.last_message);
         script.peak.load(Ordering::SeqCst)
     };
-    assert_eq!(peak(Some(Mode::Swarm), 5), 5);
-    assert_eq!(peak(Some(Mode::Swarm), 2), 2);
+    assert_eq!(peak(Some(Mode::Swarm), 5, 5), 5);
+    assert_eq!(peak(Some(Mode::Swarm), 2, 2), 2);
     // no number: the plan's width decides, up to six
-    assert_eq!(peak(Some(Mode::Swarm), 0), 5);
+    assert_eq!(peak(Some(Mode::Swarm), 0, 5), 5);
     // an orchestra's worker has no count of its own
-    assert_eq!(peak(Some(Mode::Orchestra), 1), 5);
+    assert_eq!(peak(Some(Mode::Orchestra), 1, 5), 5);
 }
 
 #[test]
