@@ -127,7 +127,7 @@
   "orchestra.name": "Orkestratör",
   "orchestra.how_git": "kendi dalı {branch}",
   "orchestra.how_shared": "ortak klasör",
-  "orchestra.event_start": "🎼 \"{title}\" · orkestratör başladı, yönetici {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · yönetici {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · klasörde kaydedilmemiş değişiklikler var: çalışanlar son kayıttan başlar",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} plan yapıyor",
   "orchestra.event_plan_ready": "📋 \"{title}\" · plan hazır: {waves} dalgada {n} görev",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "birleştirme çakışması, {fix} ile çözülüyor",
   "orchestra.where_branch": "Sonuç {branch} dalında.",
   "orchestra.where_folder": "Sonuç iş klasöründe.",
-  "orchestra.result_done": "Orkestratör bitti: {total} görevin {done} tanesi tamam. {where}",
-  "orchestra.result_some_failed": "❌ Orkestratör: {total} görevin {failed} tanesi başarısız oldu ya da yapılamadı. {where}",
-  "orchestra.result_tests_failed": "❌ Orkestratör: onarım turlarından sonra da testler geçmiyor. {where}",
+  "orchestra.result_done": "Bitti: {total} görevin {done} tanesi tamam. {where}",
+  "orchestra.result_some_failed": "❌ {total} görevin {failed} tanesi başarısız oldu ya da yapılamadı. {where}",
+  "orchestra.result_tests_failed": "❌ Onarım turlarından sonra da testler geçmiyor. {where}",
   "orchestra.result_open_issues": "Açık inceleme notları: {issues}.",
   "orchestra.result_no_agent": "Orkestratör için kullanılabilir ajan yok (hepsi kapalı, kurulu değil ya da giriş yapılmamış).",
   "orchestra.result_git_gone": "İş daha önce git yalıtımı kullandı ama klasörü artık bir git deposu değil.",
   "orchestra.result_plan_failed": "Yönetici plan çıkaramadı: {detail}",
   "orchestra.result_plan_invalid": "Yöneticinin planı düzeltmeden sonra da geçersizdi: {error}",
   "orchestra.result_rejected": "Plan reddedildi. {reason}",
-  "report.orchestra": "orkestratör: {waves} dalgada {tasks} görevin {done} tanesi"
+  "report.orchestra": "{waves} dalgada {tasks} görevin {done} tanesi"
 }

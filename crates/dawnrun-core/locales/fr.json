@@ -127,7 +127,7 @@
   "orchestra.name": "Orchestrateur",
   "orchestra.how_git": "branche dédiée {branch}",
   "orchestra.how_shared": "dossier partagé",
-  "orchestra.event_start": "🎼 \"{title}\" · orchestrateur démarré, chef {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · chef {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · le dossier a des modifications non validées : les travailleurs partent du dernier commit",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} planifie",
   "orchestra.event_plan_ready": "📋 \"{title}\" · plan prêt : {n} tâches en {waves} vagues",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "conflit de fusion, résolu par {fix}",
   "orchestra.where_branch": "Le résultat est sur la branche {branch}.",
   "orchestra.where_folder": "Le résultat est dans le dossier du travail.",
-  "orchestra.result_done": "Orchestrateur terminé : {done} tâches sur {total} faites. {where}",
-  "orchestra.result_some_failed": "❌ Orchestrateur : {failed} tâches sur {total} ont échoué ou restent à faire. {where}",
-  "orchestra.result_tests_failed": "❌ Orchestrateur : les tests échouent encore après les tours de réparation. {where}",
+  "orchestra.result_done": "Terminé : {done} tâches sur {total} faites. {where}",
+  "orchestra.result_some_failed": "❌ {failed} tâches sur {total} ont échoué ou restent à faire. {where}",
+  "orchestra.result_tests_failed": "❌ Les tests échouent encore après les tours de réparation. {where}",
   "orchestra.result_open_issues": "Remarques de relecture ouvertes : {issues}.",
   "orchestra.result_no_agent": "Aucun agent n'est disponible pour l'orchestrateur (tous désactivés, non installés ou non connectés).",
   "orchestra.result_git_gone": "Le travail utilisait l'isolation git, mais son dossier n'est plus un dépôt git.",
   "orchestra.result_plan_failed": "Le chef n'a pas pu établir de plan : {detail}",
   "orchestra.result_plan_invalid": "Le plan du chef était invalide, même après correction : {error}",
   "orchestra.result_rejected": "Plan rejeté. {reason}",
-  "report.orchestra": "orchestrateur : {done}/{tasks} tâches en {waves} vagues"
+  "report.orchestra": "{done}/{tasks} tâches en {waves} vagues"
 }

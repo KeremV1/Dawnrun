@@ -127,7 +127,7 @@
   "orchestra.name": "Оркестратор",
   "orchestra.how_git": "своя ветка {branch}",
   "orchestra.how_shared": "общая папка",
-  "orchestra.event_start": "🎼 \"{title}\" · оркестратор запущен, руководитель {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · руководитель {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · в папке есть незафиксированные изменения: исполнители начнут с последнего коммита",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} составляет план",
   "orchestra.event_plan_ready": "📋 \"{title}\" · план готов: задач {n}, волн {waves}",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "конфликт слияния, решается задачей {fix}",
   "orchestra.where_branch": "Результат в ветке {branch}.",
   "orchestra.where_folder": "Результат в папке задания.",
-  "orchestra.result_done": "Оркестратор завершил работу: выполнено задач {done} из {total}. {where}",
-  "orchestra.result_some_failed": "❌ Оркестратор: задач не выполнено или провалено: {failed} из {total}. {where}",
-  "orchestra.result_tests_failed": "❌ Оркестратор: тесты не проходят даже после раундов исправления. {where}",
+  "orchestra.result_done": "Готово: выполнено задач {done} из {total}. {where}",
+  "orchestra.result_some_failed": "❌ Задач не выполнено или провалено: {failed} из {total}. {where}",
+  "orchestra.result_tests_failed": "❌ Тесты не проходят даже после раундов исправления. {where}",
   "orchestra.result_open_issues": "Незакрытые замечания проверки: {issues}.",
   "orchestra.result_no_agent": "Для оркестратора нет доступного агента (все выключены, не установлены или без входа).",
   "orchestra.result_git_gone": "Задание ранее использовало изоляцию git, но его папка больше не репозиторий git.",
   "orchestra.result_plan_failed": "Руководитель не смог составить план: {detail}",
   "orchestra.result_plan_invalid": "План руководителя оказался неверным и после исправления: {error}",
   "orchestra.result_rejected": "План отклонён. {reason}",
-  "report.orchestra": "оркестратор: задач {done}/{tasks}, волн {waves}"
+  "report.orchestra": "задач {done}/{tasks}, волн {waves}"
 }

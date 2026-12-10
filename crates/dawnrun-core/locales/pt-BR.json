@@ -127,7 +127,7 @@
   "orchestra.name": "Orquestrador",
   "orchestra.how_git": "branch própria {branch}",
   "orchestra.how_shared": "pasta compartilhada",
-  "orchestra.event_start": "🎼 \"{title}\" · orquestrador iniciado, líder {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · líder {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · a pasta tem alterações não commitadas: os trabalhadores partem do último commit",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} está planejando",
   "orchestra.event_plan_ready": "📋 \"{title}\" · plano pronto: {n} tarefas em {waves} ondas",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "conflito de mesclagem, resolvido por {fix}",
   "orchestra.where_branch": "O resultado está na branch {branch}.",
   "orchestra.where_folder": "O resultado está na pasta do trabalho.",
-  "orchestra.result_done": "Orquestrador terminou: {done} de {total} tarefas feitas. {where}",
-  "orchestra.result_some_failed": "❌ Orquestrador: {failed} de {total} tarefas falharam ou ficaram por fazer. {where}",
-  "orchestra.result_tests_failed": "❌ Orquestrador: os testes ainda falham após as rodadas de reparo. {where}",
+  "orchestra.result_done": "Concluído: {done} de {total} tarefas feitas. {where}",
+  "orchestra.result_some_failed": "❌ {failed} de {total} tarefas falharam ou ficaram por fazer. {where}",
+  "orchestra.result_tests_failed": "❌ Os testes ainda falham após as rodadas de reparo. {where}",
   "orchestra.result_open_issues": "Observações de revisão em aberto: {issues}.",
   "orchestra.result_no_agent": "Nenhum agente disponível para o orquestrador (todos desligados, não instalados ou sem login).",
   "orchestra.result_git_gone": "O trabalho usou isolamento com git, mas a pasta já não é um repositório git.",
   "orchestra.result_plan_failed": "O líder não conseguiu fazer um plano: {detail}",
   "orchestra.result_plan_invalid": "O plano do líder foi inválido mesmo após uma correção: {error}",
   "orchestra.result_rejected": "Plano rejeitado. {reason}",
-  "report.orchestra": "orquestrador: {done}/{tasks} tarefas em {waves} ondas"
+  "report.orchestra": "{done}/{tasks} tarefas em {waves} ondas"
 }

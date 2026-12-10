@@ -6,6 +6,8 @@ All notable changes to Dawnrun are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0]
+
 ### Added
 
 - **Swarm** has its own button: one lead and several copies of one model working side by side. The lead chooses how
@@ -214,7 +216,8 @@ Rewritten in Rust with Tauri 2: one codebase for Windows, macOS and Linux.
 - The window text is Turkish for now; an English interface is on the roadmap.
 - Installers are not code-signed yet.
 
-[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KeremV1/Dawnrun/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/KeremV1/Dawnrun/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/KeremV1/Dawnrun/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/KeremV1/Dawnrun/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/KeremV1/Dawnrun/compare/v0.5.1...v0.5.3

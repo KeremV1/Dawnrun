@@ -37,7 +37,7 @@ You add jobs to a queue. A job is a prompt plus optional attachments. Dawnrun ru
 - **Any prompt, any attachment.** Prompts can be `.md`, `.txt`, `.docx` or `.pdf` files, or you can write them in the window, or dictate them: Windows and macOS use the system's voice typing, Linux uses offline Whisper (the model, about 140 MB, is downloaded once; audio never leaves your computer). Attach images, PDFs or any other file.
 - **Quota-aware.** Dawnrun reads every agent's 5-hour and weekly limits live, at no cost. When quota runs low it waits, then resumes the **same conversation** after the reset. Optionally it hands waiting jobs to another agent instead, in the order you choose. Thresholds are set per agent in Settings.
 - **Parallel.** Run 1 to 5 jobs at once. Only one job runs per folder at a time, so two agents never edit the same files.
-- **Orchestrator.** A lead model plans a job and Dawnrun runs the tasks in waves on the agents and models you pick, mixing Claude, Codex and Antigravity, then merges, tests and reviews the result. See [Swarm and orchestration](#swarm-and-orchestration).
+- **Swarm and orchestration.** A lead model plans a job and Dawnrun runs the parts side by side: on copies of one model for speed (swarm), or on different models mixing Claude, Codex and Antigravity (orchestration). Then it merges, tests and reviews the result. See [Swarm and orchestration](#swarm-and-orchestration).
 - **Teams.** A lead agent splits a job across teammates of any agent, in parallel. See [Teams](#teams).
 - **Capabilities.** Tell Dawnrun which agent and model you prefer for each kind of work (frontend, backend, images, tests and more), with backups for when one runs out.
 - **Set up from the window.** Install, update and sign in to each agent with one click; Dawnrun shows the exact official command first.
@@ -162,7 +162,7 @@ Swarm and orchestration work the same way underneath:
 
 ## Capabilities
 
-Settings → Capabilities holds an ordered list of preferred agent, model and effort for each kind of work. The first one that is available is used; the others are backups. The orchestrator and the team suggestions follow it.
+Settings → Capabilities holds an ordered list of preferred agent, model and effort for each kind of work. The first one that is available is used; the others are backups. Swarm, orchestration and the team suggestions follow it.
 
 <p align="center">
   <img src="docs/media/capabilities.png" alt="Settings: Capabilities tab" width="80%">

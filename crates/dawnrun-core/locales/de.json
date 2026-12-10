@@ -127,7 +127,7 @@
   "orchestra.name": "Orchestrator",
   "orchestra.how_git": "eigener Branch {branch}",
   "orchestra.how_shared": "gemeinsamer Ordner",
-  "orchestra.event_start": "🎼 \"{title}\" · Orchestrator gestartet, Leitung {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · Leitung {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · der Ordner hat nicht committete Änderungen: die Worker starten vom letzten Commit",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} plant",
   "orchestra.event_plan_ready": "📋 \"{title}\" · Plan fertig: {n} Aufgaben in {waves} Wellen",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "Merge-Konflikt, gelöst durch {fix}",
   "orchestra.where_branch": "Das Ergebnis liegt im Branch {branch}.",
   "orchestra.where_folder": "Das Ergebnis liegt im Job-Ordner.",
-  "orchestra.result_done": "Orchestrator fertig: {done} von {total} Aufgaben erledigt. {where}",
-  "orchestra.result_some_failed": "❌ Orchestrator: {failed} von {total} Aufgaben sind fehlgeschlagen oder blieben offen. {where}",
-  "orchestra.result_tests_failed": "❌ Orchestrator: die Tests schlagen auch nach den Reparaturrunden fehl. {where}",
+  "orchestra.result_done": "Fertig: {done} von {total} Aufgaben erledigt. {where}",
+  "orchestra.result_some_failed": "❌ {failed} von {total} Aufgaben sind fehlgeschlagen oder blieben offen. {where}",
+  "orchestra.result_tests_failed": "❌ Die Tests schlagen auch nach den Reparaturrunden fehl. {where}",
   "orchestra.result_open_issues": "Offene Hinweise der Prüfung: {issues}.",
   "orchestra.result_no_agent": "Für den Orchestrator ist kein Agent verfügbar (alle aus, nicht installiert oder nicht angemeldet).",
   "orchestra.result_git_gone": "Der Job nutzte zuvor Git-Isolation, sein Ordner ist aber kein Git-Repository mehr.",
   "orchestra.result_plan_failed": "Die Leitung konnte keinen Plan erstellen: {detail}",
   "orchestra.result_plan_invalid": "Der Plan der Leitung war auch nach einer Korrektur ungültig: {error}",
   "orchestra.result_rejected": "Plan abgelehnt. {reason}",
-  "report.orchestra": "Orchestrator: {done}/{tasks} Aufgaben in {waves} Wellen"
+  "report.orchestra": "{done}/{tasks} Aufgaben in {waves} Wellen"
 }

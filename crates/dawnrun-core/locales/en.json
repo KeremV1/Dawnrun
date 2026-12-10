@@ -127,7 +127,7 @@
   "orchestra.name": "Orchestrator",
   "orchestra.how_git": "own branch {branch}",
   "orchestra.how_shared": "shared folder",
-  "orchestra.event_start": "🎼 \"{title}\" · orchestrator started, lead {lead} ({how})",
+  "orchestra.event_start": "🎼 \"{title}\" · lead {lead} ({how})",
   "orchestra.event_dirty": "⚠️ \"{title}\" · the folder has uncommitted changes: the workers start from the last commit",
   "orchestra.event_planning": "🧭 \"{title}\" · {lead} is planning",
   "orchestra.event_plan_ready": "📋 \"{title}\" · plan ready: {n} tasks in {waves} waves",
@@ -152,14 +152,14 @@
   "orchestra.reason_conflict": "merge conflict, resolved by {fix}",
   "orchestra.where_branch": "The result is on branch {branch}.",
   "orchestra.where_folder": "The result is in the job folder.",
-  "orchestra.result_done": "Orchestrator finished: {done} of {total} tasks done. {where}",
-  "orchestra.result_some_failed": "❌ Orchestrator: {failed} of {total} tasks failed or were left undone. {where}",
-  "orchestra.result_tests_failed": "❌ Orchestrator: the tests still fail after the repair rounds. {where}",
+  "orchestra.result_done": "Finished: {done} of {total} tasks done. {where}",
+  "orchestra.result_some_failed": "❌ {failed} of {total} tasks failed or were left undone. {where}",
+  "orchestra.result_tests_failed": "❌ The tests still fail after the repair rounds. {where}",
   "orchestra.result_open_issues": "Open review notes: {issues}.",
   "orchestra.result_no_agent": "No agent is available for the orchestrator (all are off, not installed or not signed in).",
   "orchestra.result_git_gone": "The job used git isolation earlier, but its folder is no longer a git repository.",
   "orchestra.result_plan_failed": "The lead could not make a plan: {detail}",
   "orchestra.result_plan_invalid": "The lead's plan was invalid even after a correction: {error}",
   "orchestra.result_rejected": "Plan rejected. {reason}",
-  "report.orchestra": "orchestrator: {done}/{tasks} tasks in {waves} waves"
+  "report.orchestra": "{done}/{tasks} tasks in {waves} waves"
 }
